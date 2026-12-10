@@ -1,0 +1,112 @@
+# LinkDrop
+
+LinkDrop connects a Linux PC and an Android phone over the local network. It pairs
+explicitly, then provides clipboard sync, notification and SMS relay, resumable file
+transfer, phone ringing, phone locking, and PC lock/find actions.
+
+The active implementation is C++17/Qt 6 for the PC app, core transport, and phone
+simulator, plus Kotlin/Jetpack Compose for Android. The protocol is documented in
+[`docs/PROTOCOL.md`](docs/PROTOCOL.md); it is normative and must not be changed casually.
+
+## Features
+
+- Pinned self-signed TLS with Ed25519 identities and signed authentication transcripts.
+- Six-digit pairing code with confirmation on both devices.
+- Discovery over mDNS, UDP broadcast/multicast, gateway/hotspot probes, and last-known
+  endpoints. Bluetooth RFCOMM transport is specified but not implemented in this build.
+- Clipboard sync with sensitive-data filtering and a 100 KiB limit.
+- RAM-only notification and SMS relay; content is removed after reply or dismissal.
+- Resumable SHA-256-verified file transfer over TCP.
+- Ring, stop-ring, phone lock, PC lock, and PC find commands gated by per-peer permissions.
+
+## Requirements
+
+- A Debian-based Linux distribution (tested development target: Debian/Cutefish).
+- C++17 compiler, CMake 3.21+, pkg-config, OpenSSL development files.
+- Qt 6.4+ development packages for Core, Network, Gui, Widgets, DBus, and Test.
+- Avahi client development files and a running Avahi daemon.
+
+Install dependencies on Debian/Ubuntu:
+
+```sh
+sudo apt-get update
+sudo apt-get install -y build-essential cmake ninja-build pkg-config \
+  qt6-base-dev qt6-base-dev-tools \
+  libavahi-client-dev libavahi-common-dev avahi-daemon libssl-dev
+```
+
+## Build and test
+
+```sh
+cmake -S . -B build -G Ninja
+cmake --build build
+ctest --test-dir build --output-on-failure
+```
+
+## Install
+
+```sh
+./install.sh
+```
+
+Use `PREFIX="$HOME/.local" ./install.sh` for a per-user install. The script builds,
+runs the C++ tests, installs the PC app and phone simulator, and installs the desktop
+entry and icon under the selected prefix.
+
+## Run
+
+```sh
+linkdrop-pc
+```
+
+The PC app reads configuration from `${XDG_CONFIG_HOME:-$HOME/.config}/linkdrop`.
+Set `LINKDROP_CONFIG_DIR` to use another directory. Downloaded files go to the
+configured downloads directory, defaulting to the XDG Downloads location.
+
+## Phone simulator
+
+The C++ phone simulator exercises the full transport and feature protocol without
+Android tooling:
+
+```sh
+linkdrop-phone-simulator --name "Test Phone"
+```
+
+It prints JSON events and accepts commands such as `list`, `connect <uuid>`,
+`pair <uuid>`, `confirm <uuid> yes`, `clip <text>`, `notify <title> <text>`,
+`sms <sender> <text>`, `file <uuid> <path>`, `reply <msg-id> <text>`,
+`dismiss <msg-id>`, `ring <uuid>`, `stop-ring <uuid>`, `lock <uuid>`, `messages`,
+and `quit`.
+
+Useful options: `--config <path>`, `--port 0`, `--discovery-port 0`,
+`--auto-confirm`, `--no-udp`, `--no-mdns`, and `--no-bt`.
+
+## Security and privacy
+
+- Peer identity, public keys, TLS fingerprints, permissions, and endpoints are stored in
+  `peers.json`; mismatches are rejected and never silently repaired.
+- Message and SMS bodies live only in memory and disappear after reply, dismissal, or
+  shutdown.
+- Password-manager clipboard hints are skipped unless explicitly enabled.
+- Pairing requires signed confirmation from both sides; the optional auto-confirm setting
+  skips the prompt only after it is explicitly enabled.
+
+## Android
+
+Kotlin/Compose sources and Gradle files live in `android/`. The Android app implements
+the Wi-Fi TCP path; Bluetooth RFCOMM is not implemented yet. Android SDK installation and
+Android builds are intentionally out of scope for this environment. See
+[`docs/ANDROID_PLAN.md`](docs/ANDROID_PLAN.md) for API mappings and testing plans.
+
+To build a debug APK without a local Android SDK, open
+[`build_apk_colab.ipynb`](build_apk_colab.ipynb) in Google Colab. It installs JDK 17 and
+the Android SDK, builds with the checked-in Gradle wrapper, and downloads the APK.
+
+## Repository layout
+
+- `core/` — shared C++ transport, identity, discovery, pairing, and feature engine.
+- `pc-app/` — Qt Widgets PC application.
+- `phone-simulator/` — C++ Qt Core protocol simulator.
+- `tests/` — Qt Test suite, including an in-process paired-engine integration test.
+- `android/` — Kotlin/Compose Android application sources.
+- `docs/` — research notes, normative protocol, and Android plan.

@@ -1,0 +1,5 @@
+-keep class org.bouncycastle.** { *; }
+-keep class kotlinx.serialization.** { *; }
+-keepattributes *Annotation*, InnerClasses
+-dontwarn org.bouncycastle.**
+-dontwarn kotlinx.serialization.**

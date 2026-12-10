@@ -1,0 +1,162 @@
+package com.linkdrop.app.ui
+
+import android.Manifest
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.IBinder
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
+import com.linkdrop.app.net.LinkDropService
+
+class MainActivity : ComponentActivity() {
+    private var boundService by mutableStateOf<LinkDropService?>(null)
+    private var sharedUri by mutableStateOf<Uri?>(null)
+    private var isBound = false
+
+    private val connection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+            boundService = (binder as? LinkDropService.LocalBinder)?.service
+            isBound = true
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) {
+            boundService = null
+            isBound = false
+        }
+    }
+
+    private val filePicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching {
+                contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            }
+            sharedUri = uri
+        }
+    }
+
+    private val permissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        handleIntent(intent)
+        setContent {
+            LinkDropTheme {
+                MainScreen(
+                    service = boundService,
+                    sharedUri = sharedUri,
+                    onSharedHandled = { sharedUri = null },
+                    onPickFile = { filePicker.launch(arrayOf("*/*")) },
+                    onRequestPermissions = ::requestRuntimePermissions,
+                    onRestartService = ::restartService,
+                )
+            }
+        }
+        requestRuntimePermissions()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        ensureService()
+        if (!isBound) {
+            bindService(
+                Intent(this, LinkDropService::class.java),
+                connection,
+                Context.BIND_AUTO_CREATE,
+            )
+        }
+    }
+
+    override fun onStop() {
+        if (isBound) {
+            unbindService(connection)
+            isBound = false
+            boundService = null
+        }
+        super.onStop()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntent(intent)
+    }
+
+    private fun ensureService() {
+        ContextCompat.startForegroundService(
+            this,
+            Intent(this, LinkDropService::class.java),
+        )
+    }
+
+    private fun restartService() {
+        if (isBound) {
+            unbindService(connection)
+            isBound = false
+        }
+        boundService = null
+        stopService(Intent(this, LinkDropService::class.java))
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+            if (isFinishing || isDestroyed) return@postDelayed
+            ensureService()
+            if (!isBound) {
+                bindService(
+                    Intent(this, LinkDropService::class.java),
+                    connection,
+                    Context.BIND_AUTO_CREATE,
+                )
+            }
+        }, 500L)
+    }
+
+    private fun handleIntent(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_SEND) return
+        @Suppress("DEPRECATION")
+        val uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM)
+        }
+        if (uri != null) {
+            runCatching {
+                contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                )
+            }
+            sharedUri = uri
+        }
+    }
+
+    private fun requestRuntimePermissions() {
+        val wanted = buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            add(Manifest.permission.RECEIVE_SMS)
+            add(Manifest.permission.SEND_SMS)
+            if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P) {
+                add(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            }
+        }
+        val missing = wanted.filter {
+            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isNotEmpty()) permissionLauncher.launch(missing.toTypedArray())
+    }
+}

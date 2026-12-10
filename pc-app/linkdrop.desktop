@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=LinkDrop
+GenericName=Phone and PC bridge
+Comment=Pair a phone and PC for clipboard, notifications, SMS, files, ring and lock
+Exec=linkdrop-pc
+Icon=linkdrop
+Terminal=false
+Categories=Network;FileTransfer;Utility;
+Keywords=clipboard;phone;file;notification;sms;
+StartupNotify=true
