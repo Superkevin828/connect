@@ -51,6 +51,7 @@ private:
     QPlainTextEdit *log_ = nullptr;
     QCheckBox *clipboardCheck_ = nullptr;
     QCheckBox *desktopNotifyCheck_ = nullptr;
+    QCheckBox *notificationSoundCheck_ = nullptr;
     QSpinBox *ringDurationSpin_ = nullptr;
     QTimer *refreshTimer_ = nullptr;
     QString pendingPairUuid_;

@@ -1,5 +1,7 @@
 #include "linkdrop/platform.h"
 
+#include "desktop_notifier.h"
+
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDateTime>
@@ -41,6 +43,19 @@ bool hasGraphicalSession()
 {
     return !qEnvironmentVariableIsEmpty("DISPLAY")
         || !qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY");
+}
+
+QString notificationSoundFile()
+{
+    for (const QString &name : {QStringLiteral("message-new-instant.oga"),
+                                QStringLiteral("message.oga")}) {
+        const QString path = QStandardPaths::locate(
+            QStandardPaths::GenericDataLocation,
+            QStringLiteral("sounds/freedesktop/stereo/") + name);
+        if (!path.isEmpty())
+            return path;
+    }
+    return {};
 }
 
 } // namespace
@@ -125,13 +140,48 @@ bool writeClipboard(const QString &text)
     return false;
 }
 
+bool playNotificationSound()
+{
+    const QString sound = notificationSoundFile();
+    if (!sound.isEmpty()) {
+        for (const QString &program : {QStringLiteral("pw-play"),
+                                       QStringLiteral("paplay")}) {
+            if (commandExists(program)
+                && QProcess::startDetached(program, QStringList{sound})) {
+                return true;
+            }
+        }
+    }
+    if (commandExists(QStringLiteral("canberra-gtk-play"))) {
+        if (QProcess::startDetached(
+                QStringLiteral("canberra-gtk-play"),
+                {QStringLiteral("-i"), QStringLiteral("message-new-instant"),
+                 QStringLiteral("-d"), QStringLiteral("LinkDrop notification")})) {
+            return true;
+        }
+    }
+    if (!sound.isEmpty() && commandExists(QStringLiteral("ffplay"))) {
+        return QProcess::startDetached(
+            QStringLiteral("ffplay"),
+            {QStringLiteral("-nodisp"), QStringLiteral("-autoexit"),
+             QStringLiteral("-loglevel"), QStringLiteral("quiet"), sound});
+    }
+    return false;
+}
+
 bool sendDesktopNotification(const QString &title, const QString &body,
-                             const QString &appName)
+                             const QString &appName, const QStringList &actions,
+                             NotificationActionHandler onAction, bool playSound)
 {
     QVariantMap hints;
     hints.insert(QStringLiteral("desktop-entry"), QStringLiteral("linkdrop"));
     hints.insert(QStringLiteral("urgency"), 1);
     hints.insert(QStringLiteral("category"), QStringLiteral("im.received"));
+    hints.insert(QStringLiteral("suppress-sound"), true);
+
+    QStringList notificationActions = actions;
+    if (notificationActions.size() % 2 != 0)
+        notificationActions.removeLast();
 
     QDBusMessage message = QDBusMessage::createMethodCall(
         QStringLiteral("org.freedesktop.Notifications"),
@@ -143,14 +193,21 @@ bool sendDesktopNotification(const QString &title, const QString &body,
         QStringLiteral("linkdrop"),
         title.left(200),
         body.left(4000),
-        QStringList(),
+        notificationActions,
         hints,
         8000,
     });
     const QDBusMessage reply =
         QDBusConnection::sessionBus().call(message, QDBus::Block, 2500);
-    if (reply.type() == QDBusMessage::ReplyMessage)
+    if (reply.type() == QDBusMessage::ReplyMessage) {
+        if (onAction && !notificationActions.isEmpty()) {
+            const quint32 id = reply.arguments().value(0).toUInt();
+            DesktopNotificationRouter::instance().watch(id, std::move(onAction));
+        }
+        if (playSound)
+            playNotificationSound();
         return true;
+    }
 
     if (!commandExists(QStringLiteral("notify-send")) || !hasGraphicalSession())
         return false;
@@ -160,7 +217,11 @@ bool sendDesktopNotification(const QString &title, const QString &body,
                    title.left(200), body.left(4000)});
     if (!process.waitForFinished(3000))
         return false;
-    return process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0;
+    const bool delivered =
+        process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0;
+    if (delivered && playSound)
+        playNotificationSound();
+    return delivered;
 }
 
 QPair<bool, QString> lockPc()

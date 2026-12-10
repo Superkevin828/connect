@@ -2,6 +2,7 @@
 
 #include <QObject>
 #include <QString>
+#include <QStringList>
 #include <QTimer>
 
 #include <functional>
@@ -16,11 +17,16 @@ struct ClipboardData {
 
 using ClipboardReader = std::function<ClipboardData()>;
 using ClipboardWriter = std::function<bool(const QString &)>;
+using NotificationActionHandler = std::function<void(const QString &action)>;
 
 ClipboardData readClipboard();
 bool writeClipboard(const QString &text);
-bool sendDesktopNotification(const QString &title, const QString &body,
-                             const QString &appName = QStringLiteral("LinkDrop"));
+bool sendDesktopNotification(
+    const QString &title, const QString &body,
+    const QString &appName = QStringLiteral("LinkDrop"),
+    const QStringList &actions = {},
+    NotificationActionHandler onAction = {}, bool playSound = true);
+bool playNotificationSound();
 QPair<bool, QString> lockPc();
 bool playFindSound();
 

@@ -406,7 +406,8 @@ Phone must only send notification content to paired peers with `notifications`
 permission. LinkDrop holds content in RAM only on the PC and deletes it after
 reply/dismiss. If `notify_desktop` is enabled (default), the PC passes a copy to the
 desktop notification service over D-Bus; that service's retention policy is outside
-LinkDrop.
+LinkDrop. The notification offers Reply when the source is replyable and Dismiss
+otherwise; `notify_sound` (default on) controls the local alert sound.
 
 ### 9.2 SMS (phone → PC)
 

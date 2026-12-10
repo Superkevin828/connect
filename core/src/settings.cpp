@@ -34,6 +34,7 @@ QJsonObject defaultSettings()
     o.insert("downloads_dir", "");
     o.insert("auto_accept_files", true);
     o.insert("notify_desktop", true);
+    o.insert("notify_sound", true);
     o.insert("ring_duration", 120);
     o.insert("start_minimized", false);
     o.insert("log_level", "INFO");

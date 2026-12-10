@@ -1252,7 +1252,21 @@ void Engine::onMessage(PeerSession *session, const QJsonObject &header,
         const QString text = record.value("text").toString();
         if (!text.isEmpty())
             body += body.isEmpty() ? text : QStringLiteral("\n") + text;
-        sendDesktopNotification(title, body);
+        QStringList actions;
+        if (record.value("replyable").toBool())
+            actions << QStringLiteral("reply") << QStringLiteral("Reply");
+        actions << QStringLiteral("dismiss") << QStringLiteral("Dismiss");
+        sendDesktopNotification(
+            title, body, QStringLiteral("LinkDrop"), actions,
+            [this, messageId](const QString &action) {
+                if (action == QStringLiteral("reply")) {
+                    emitEvent(QStringLiteral("notification_action"),
+                              {{"msg_id", messageId}, {"action", action}});
+                } else if (action == QStringLiteral("dismiss")) {
+                    dismissMessage(messageId);
+                }
+            },
+            settings_.boolean("notify_sound", true));
     }
 }
 

@@ -16,8 +16,9 @@ simulator, plus Kotlin/Jetpack Compose for Android. The protocol is documented i
   endpoints. Bluetooth RFCOMM transport is specified but not implemented in this build.
 - Clipboard sync with sensitive-data filtering and a 100 KiB limit.
 - RAM-only notification and SMS relay; content is removed after reply or dismissal.
-- Phone notifications mirrored into the Linux desktop notification center over D-Bus,
-  configurable under Settings.
+- Phone notifications mirrored into the Linux desktop notification center over D-Bus
+  with an audible alert and Reply/Dismiss actions where supported; all configurable
+  under Settings.
 - Resumable SHA-256-verified file transfer over TCP.
 - Ring, stop-ring, phone lock, PC lock, and PC find commands gated by per-peer permissions;
   the selected paired phone can be rung or locked from the Devices tab.

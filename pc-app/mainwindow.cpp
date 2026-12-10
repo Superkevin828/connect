@@ -57,6 +57,10 @@ MainWindow::MainWindow(QWidget *parent)
     connect(desktopNotifyCheck_, &QCheckBox::toggled, this, [this](bool checked) {
         engine_->updateSetting(QStringLiteral("notify_desktop"), checked);
     });
+    notificationSoundCheck_->setChecked(engine_->settings().boolean("notify_sound", true));
+    connect(notificationSoundCheck_, &QCheckBox::toggled, this, [this](bool checked) {
+        engine_->updateSetting(QStringLiteral("notify_sound"), checked);
+    });
     ringDurationSpin_->setValue(
         qBound(ringDurationSpin_->minimum(),
                engine_->settings().integer("ring_duration", 120),
@@ -152,6 +156,9 @@ void MainWindow::buildUi()
     desktopNotifyCheck_ =
         new QCheckBox(QStringLiteral("Show phone notifications on this PC"), settings);
     settingsLayout->addRow(QStringLiteral("Notifications"), desktopNotifyCheck_);
+    notificationSoundCheck_ =
+        new QCheckBox(QStringLiteral("Play a sound for new notifications"), settings);
+    settingsLayout->addRow(QStringLiteral("Notification sound"), notificationSoundCheck_);
     ringDurationSpin_ = new QSpinBox(settings);
     ringDurationSpin_->setRange(5, 600);
     ringDurationSpin_->setSuffix(QStringLiteral(" s"));
@@ -298,6 +305,28 @@ void MainWindow::onEvent(const QString &name, const QJsonObject &data)
         else
             statusLabel_->setText(label + QStringLiteral(" command failed: ")
                                   + data.value("error").toString());
+    } else if (name == QStringLiteral("notification_action")) {
+        const QString messageId = data.value("msg_id").toString();
+        const QJsonObject record = engine_->message(messageId);
+        if (data.value("action").toString() == QStringLiteral("reply")
+            && !record.isEmpty()) {
+            QString who = record.value("app_name").toString();
+            if (who.isEmpty())
+                who = record.value("sender").toString();
+            if (who.isEmpty())
+                who = record.value("peer_name").toString();
+            bool ok = false;
+            const QString text = QInputDialog::getMultiLineText(
+                this, QStringLiteral("Reply"),
+                QStringLiteral("Reply to %1").arg(who), {}, &ok);
+            if (ok && !text.trimmed().isEmpty()) {
+                if (engine_->replyTo(messageId, text))
+                    statusLabel_->setText(QStringLiteral("Reply sent"));
+                else
+                    statusLabel_->setText(QStringLiteral("Reply failed"));
+                refreshMessages();
+            }
+        }
     } else if (name == QStringLiteral("file_error") || name == QStringLiteral("security")
                || name == QStringLiteral("peer_error")
                || name == QStringLiteral("connection_failed")

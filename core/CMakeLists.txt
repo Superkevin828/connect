@@ -5,6 +5,7 @@ add_library(linkdrop-core STATIC
     src/framing.cpp
     src/peers.cpp
     src/netinfo.cpp
+    src/desktop_notifier.cpp
     src/platform.cpp
     src/udp_discovery.cpp
     src/avahi_discovery.cpp
@@ -28,6 +29,7 @@ add_library(linkdrop-core STATIC
     include/linkdrop/platform.h
     include/linkdrop/settings.h
     include/linkdrop/udp_discovery.h
+    src/desktop_notifier.h
 )
 
 target_include_directories(linkdrop-core
