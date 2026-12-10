@@ -3,21 +3,27 @@
 #include "linkdrop/engine.h"
 #include "linkdrop/settings.h"
 
+#include <QApplication>
 #include <QCheckBox>
+#include <QCloseEvent>
 #include <QFileDialog>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
+#include <QIcon>
 #include <QInputDialog>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
+#include <QMenu>
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QSpinBox>
+#include <QStyle>
+#include <QSystemTrayIcon>
 #include <QTabWidget>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -29,6 +35,7 @@ MainWindow::MainWindow(QWidget *parent)
 {
     buildUi();
     setWindowTitle(QStringLiteral("LinkDrop"));
+    buildTray();
 
     Engine::Options options;
     const QString configOverride = qEnvironmentVariable("LINKDROP_CONFIG_DIR");
@@ -61,6 +68,10 @@ MainWindow::MainWindow(QWidget *parent)
     connect(notificationSoundCheck_, &QCheckBox::toggled, this, [this](bool checked) {
         engine_->updateSetting(QStringLiteral("notify_sound"), checked);
     });
+    closeToTrayCheck_->setChecked(engine_->settings().boolean("close_to_tray", true));
+    connect(closeToTrayCheck_, &QCheckBox::toggled, this, [this](bool checked) {
+        engine_->updateSetting(QStringLiteral("close_to_tray"), checked);
+    });
     ringDurationSpin_->setValue(
         qBound(ringDurationSpin_->minimum(),
                engine_->settings().integer("ring_duration", 120),
@@ -78,6 +89,66 @@ MainWindow::~MainWindow()
 {
     if (engine_)
         engine_->stop();
+}
+
+void MainWindow::closeEvent(QCloseEvent *event)
+{
+    const bool closeToTray =
+        !forceQuit_ && engine_ && trayIcon_
+        && QSystemTrayIcon::isSystemTrayAvailable() && trayIcon_->isVisible()
+        && engine_->settings().boolean("close_to_tray", true);
+    if (!closeToTray) {
+        event->accept();
+        return;
+    }
+    event->ignore();
+    hide();
+    if (!trayNoticeShown_) {
+        trayNoticeShown_ = true;
+        trayIcon_->showMessage(
+            QStringLiteral("LinkDrop is still running"),
+            QStringLiteral("Use the tray icon to reopen the window or quit."),
+            QSystemTrayIcon::Information, 4000);
+    }
+}
+
+void MainWindow::buildTray()
+{
+    QIcon icon = QIcon::fromTheme(QStringLiteral("linkdrop"));
+    if (icon.isNull())
+        icon = style()->standardIcon(QStyle::SP_ComputerIcon);
+    setWindowIcon(icon);
+
+    trayIcon_ = new QSystemTrayIcon(icon, this);
+    trayIcon_->setToolTip(QStringLiteral("LinkDrop"));
+
+    auto *menu = new QMenu(this);
+    QAction *openAction = menu->addAction(QStringLiteral("Open LinkDrop"));
+    QAction *quitAction = menu->addAction(QStringLiteral("Quit LinkDrop"));
+    connect(openAction, &QAction::triggered, this, &MainWindow::showFromTray);
+    connect(quitAction, &QAction::triggered, this, &MainWindow::quitFromTray);
+    trayIcon_->setContextMenu(menu);
+    connect(trayIcon_, &QSystemTrayIcon::activated, this,
+            [this](QSystemTrayIcon::ActivationReason reason) {
+                if (reason == QSystemTrayIcon::Trigger
+                    || reason == QSystemTrayIcon::DoubleClick) {
+                    showFromTray();
+                }
+            });
+    trayIcon_->show();
+}
+
+void MainWindow::showFromTray()
+{
+    showNormal();
+    raise();
+    activateWindow();
+}
+
+void MainWindow::quitFromTray()
+{
+    forceQuit_ = true;
+    qApp->quit();
 }
 
 void MainWindow::buildUi()
@@ -159,6 +230,10 @@ void MainWindow::buildUi()
     notificationSoundCheck_ =
         new QCheckBox(QStringLiteral("Play a sound for new notifications"), settings);
     settingsLayout->addRow(QStringLiteral("Notification sound"), notificationSoundCheck_);
+    closeToTrayCheck_ = new QCheckBox(
+        QStringLiteral("Keep running in the background when the window is closed"),
+        settings);
+    settingsLayout->addRow(QStringLiteral("Background"), closeToTrayCheck_);
     ringDurationSpin_ = new QSpinBox(settings);
     ringDurationSpin_->setRange(5, 600);
     ringDurationSpin_->setSuffix(QStringLiteral(" s"));

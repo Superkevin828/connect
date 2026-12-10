@@ -22,6 +22,8 @@ simulator, plus Kotlin/Jetpack Compose for Android. The protocol is documented i
 - Resumable SHA-256-verified file transfer over TCP.
 - Ring, stop-ring, phone lock, PC lock, and PC find commands gated by per-peer permissions;
   the selected paired phone can be rung or locked from the Devices tab.
+- Closing the window keeps LinkDrop running in the system tray; reopen it from the tray
+  icon, or use the tray menu to quit. Disable this with the Settings → Background option.
 
 ## Requirements
 

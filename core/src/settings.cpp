@@ -36,6 +36,7 @@ QJsonObject defaultSettings()
     o.insert("notify_desktop", true);
     o.insert("notify_sound", true);
     o.insert("ring_duration", 120);
+    o.insert("close_to_tray", true);
     o.insert("start_minimized", false);
     o.insert("log_level", "INFO");
     o.insert("reconnect_interval", 8.0);

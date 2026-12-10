@@ -4,11 +4,13 @@
 #include <QMainWindow>
 
 class QCheckBox;
+class QCloseEvent;
 class QLabel;
 class QLineEdit;
 class QListWidget;
 class QPlainTextEdit;
 class QSpinBox;
+class QSystemTrayIcon;
 class QTimer;
 
 namespace linkdrop {
@@ -20,6 +22,9 @@ class MainWindow : public QMainWindow {
 public:
     explicit MainWindow(QWidget *parent = nullptr);
     ~MainWindow() override;
+
+protected:
+    void closeEvent(QCloseEvent *event) override;
 
 private slots:
     void onEvent(const QString &name, const QJsonObject &data);
@@ -38,6 +43,9 @@ private slots:
 
 private:
     void buildUi();
+    void buildTray();
+    void showFromTray();
+    void quitFromTray();
     QString selectedUuid(QListWidget *list) const;
     void appendLog(const QString &text);
 
@@ -52,7 +60,11 @@ private:
     QCheckBox *clipboardCheck_ = nullptr;
     QCheckBox *desktopNotifyCheck_ = nullptr;
     QCheckBox *notificationSoundCheck_ = nullptr;
+    QCheckBox *closeToTrayCheck_ = nullptr;
     QSpinBox *ringDurationSpin_ = nullptr;
+    QSystemTrayIcon *trayIcon_ = nullptr;
     QTimer *refreshTimer_ = nullptr;
     QString pendingPairUuid_;
+    bool forceQuit_ = false;
+    bool trayNoticeShown_ = false;
 };
