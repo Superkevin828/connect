@@ -303,6 +303,9 @@ code = int.from_bytes(SHA-256("linkdrop-pair-v1|" + material)[0:8], "big") % 1_0
 display = f"{code:06d}"
 ```
 
+Use unsigned 64-bit arithmetic for the first eight hash bytes. Signed overflow or signed
+remainder produces a different, potentially negative code.
+
 ### 7.2 Flow
 
 1. User starts pairing on A (`pair_request`). The same code is shown on A.

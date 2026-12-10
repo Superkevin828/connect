@@ -2,7 +2,6 @@ package com.linkdrop.app.net
 
 import com.linkdrop.app.util.Protocol
 import java.security.SecureRandom
-import java.util.Locale
 
 object LinkCrypto {
     private val random = SecureRandom()
@@ -35,11 +34,11 @@ object LinkCrypto {
         val material = "linkdrop-pair-v1|" +
             sortedPairMaterial(uuidA, pubA, fpA, uuidB, pubB, fpB)
         val hash = Protocol.sha256(material.toByteArray(Charsets.UTF_8))
-        var value = 0L
+        var value = 0UL
         for (index in 0 until 8) {
-            value = (value shl 8) or (hash[index].toLong() and 0xff)
+            value = (value shl 8) or (hash[index].toInt() and 0xff).toULong()
         }
-        return String.format(Locale.ROOT, "%06d", value % 1_000_000L)
+        return (value % 1_000_000UL).toString().padStart(6, '0')
     }
 
     fun sessionTranscript(

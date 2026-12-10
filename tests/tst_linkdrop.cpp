@@ -69,6 +69,7 @@ private slots:
     void initTestCase();
     void framingRoundTrip();
     void cryptoAndIdentity();
+    void pairCodeVector();
     void peerStoreRoundTrip();
     void settingsRoundTrip();
     void netInfoHelpers();
@@ -154,6 +155,23 @@ void TestLinkDrop::cryptoAndIdentity()
     const Identity reset = Identity::reset(temp.path(), QStringLiteral("reset"));
     QVERIFY(reset.uuid != identity.uuid);
     QCOMPARE(Identity::load(temp.path()).uuid, reset.uuid);
+}
+
+void TestLinkDrop::pairCodeVector()
+{
+    const QString uuidA = QStringLiteral("11111111-2222-3333-4444-555555555555");
+    const QString pubA = QStringLiteral("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
+    const QString fpA =
+        QStringLiteral("00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff");
+    const QString uuidB = QStringLiteral("99999999-8888-7777-6666-555555555501");
+    const QString pubB = QStringLiteral("BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=");
+    const QString fpB =
+        QStringLiteral("ffeeddccbbaa99887766554433221100ffeeddccbbaa99887766554433221100");
+
+    QCOMPARE(derivePairCode(uuidA, pubA, fpA, uuidB, pubB, fpB),
+             QStringLiteral("950277"));
+    QCOMPARE(derivePairCode(uuidB, pubB, fpB, uuidA, pubA, fpA),
+             QStringLiteral("950277"));
 }
 
 void TestLinkDrop::peerStoreRoundTrip()
