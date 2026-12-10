@@ -6,7 +6,6 @@ import android.content.Intent
 import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
-import androidx.core.app.RemoteInput
 import com.linkdrop.app.util.EventBus
 import com.linkdrop.app.util.RelayEvent
 import java.util.concurrent.ConcurrentHashMap
@@ -77,7 +76,7 @@ class NotificationRelay : NotificationListenerService() {
         val intent = Intent()
         val results = Bundle()
         for (input in remoteInputs) results.putCharSequence(input.resultKey, text)
-        RemoteInput.addResultsToIntent(remoteInputs, intent, results)
+        android.app.RemoteInput.addResultsToIntent(remoteInputs, intent, results)
         return try {
             action.actionIntent.send(this, 0, intent)
             true

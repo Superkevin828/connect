@@ -188,7 +188,7 @@ class Discovery(
                 bind(InetSocketAddress(Protocol.DISCOVERY_PORT))
                 broadcast = true
                 timeToLive = 2
-                joinGroup(InetSocketAddress(InetAddress.getByName(Protocol.MULTICAST_GROUP), Protocol.DISCOVERY_PORT))
+                joinGroup(InetAddress.getByName(Protocol.MULTICAST_GROUP))
             }
             socket = newSocket
         } catch (exception: Exception) {
