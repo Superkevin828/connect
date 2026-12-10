@@ -16,8 +16,11 @@ simulator, plus Kotlin/Jetpack Compose for Android. The protocol is documented i
   endpoints. Bluetooth RFCOMM transport is specified but not implemented in this build.
 - Clipboard sync with sensitive-data filtering and a 100 KiB limit.
 - RAM-only notification and SMS relay; content is removed after reply or dismissal.
+- Phone notifications mirrored into the Linux desktop notification center over D-Bus,
+  configurable under Settings.
 - Resumable SHA-256-verified file transfer over TCP.
-- Ring, stop-ring, phone lock, PC lock, and PC find commands gated by per-peer permissions.
+- Ring, stop-ring, phone lock, PC lock, and PC find commands gated by per-peer permissions;
+  the selected paired phone can be rung or locked from the Devices tab.
 
 ## Requirements
 
@@ -85,8 +88,10 @@ Useful options: `--config <path>`, `--port 0`, `--discovery-port 0`,
 
 - Peer identity, public keys, TLS fingerprints, permissions, and endpoints are stored in
   `peers.json`; mismatches are rejected and never silently repaired.
-- Message and SMS bodies live only in memory and disappear after reply, dismissal, or
-  shutdown.
+- Message and SMS bodies live only in LinkDrop memory and disappear after reply,
+  dismissal, or shutdown. Optional desktop notification mirroring passes the text to the
+  system notification service, whose retention policy is outside LinkDrop; disable
+  “Show phone notifications on this PC” in Settings if that is not acceptable.
 - Password-manager clipboard hints are skipped unless explicitly enabled.
 - Pairing requires signed confirmation from both sides; the optional auto-confirm setting
   skips the prompt only after it is explicitly enabled.

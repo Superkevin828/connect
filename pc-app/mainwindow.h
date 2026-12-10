@@ -8,6 +8,7 @@ class QLabel;
 class QLineEdit;
 class QListWidget;
 class QPlainTextEdit;
+class QSpinBox;
 class QTimer;
 
 namespace linkdrop {
@@ -29,6 +30,9 @@ private slots:
     void forgetSelected();
     void sendClipboard();
     void sendFile();
+    void ringSelected();
+    void stopRingingSelected();
+    void lockSelected();
     void replySelected();
     void dismissSelected();
 
@@ -46,6 +50,8 @@ private:
     QLineEdit *replyEdit_ = nullptr;
     QPlainTextEdit *log_ = nullptr;
     QCheckBox *clipboardCheck_ = nullptr;
+    QCheckBox *desktopNotifyCheck_ = nullptr;
+    QSpinBox *ringDurationSpin_ = nullptr;
     QTimer *refreshTimer_ = nullptr;
     QString pendingPairUuid_;
 };

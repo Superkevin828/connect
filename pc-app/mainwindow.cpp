@@ -17,6 +17,7 @@
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QSpinBox>
 #include <QTabWidget>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -51,6 +52,17 @@ MainWindow::MainWindow(QWidget *parent)
     clipboardCheck_->setChecked(engine_->settings().boolean("clipboard_sync", true));
     connect(clipboardCheck_, &QCheckBox::toggled, this, [this](bool checked) {
         engine_->setClipboardSync(checked);
+    });
+    desktopNotifyCheck_->setChecked(engine_->settings().boolean("notify_desktop", true));
+    connect(desktopNotifyCheck_, &QCheckBox::toggled, this, [this](bool checked) {
+        engine_->updateSetting(QStringLiteral("notify_desktop"), checked);
+    });
+    ringDurationSpin_->setValue(
+        qBound(ringDurationSpin_->minimum(),
+               engine_->settings().integer("ring_duration", 120),
+               ringDurationSpin_->maximum()));
+    connect(ringDurationSpin_, &QSpinBox::valueChanged, this, [this](int value) {
+        engine_->updateSetting(QStringLiteral("ring_duration"), value);
     });
     connect(refreshTimer_, &QTimer::timeout, this, &MainWindow::refreshDevices);
     refreshTimer_->start(2000);
@@ -89,12 +101,20 @@ void MainWindow::buildUi()
     auto *forgetButton = new QPushButton(QStringLiteral("Forget"), pairedBox);
     auto *clipboardButton = new QPushButton(QStringLiteral("Clipboard"), pairedBox);
     auto *fileButton = new QPushButton(QStringLiteral("Send file"), pairedBox);
+    auto *phoneButtons = new QHBoxLayout;
+    auto *ringButton = new QPushButton(QStringLiteral("Ring phone"), pairedBox);
+    auto *stopRingButton = new QPushButton(QStringLiteral("Stop ringing"), pairedBox);
+    auto *lockButton = new QPushButton(QStringLiteral("Lock phone"), pairedBox);
     pairedButtons->addWidget(connectButton);
     pairedButtons->addWidget(pairButton);
     pairedButtons->addWidget(forgetButton);
     pairedButtons->addWidget(clipboardButton);
     pairedButtons->addWidget(fileButton);
+    phoneButtons->addWidget(ringButton);
+    phoneButtons->addWidget(stopRingButton);
+    phoneButtons->addWidget(lockButton);
     pairedLayout->addLayout(pairedButtons);
+    pairedLayout->addLayout(phoneButtons);
 
     auto *nearbyBox = new QGroupBox(QStringLiteral("Nearby devices"), devices);
     auto *nearbyLayout = new QVBoxLayout(nearbyBox);
@@ -129,6 +149,13 @@ void MainWindow::buildUi()
     auto *settingsLayout = new QFormLayout(settings);
     clipboardCheck_ = new QCheckBox(QStringLiteral("Sync clipboard"), settings);
     settingsLayout->addRow(QStringLiteral("Clipboard"), clipboardCheck_);
+    desktopNotifyCheck_ =
+        new QCheckBox(QStringLiteral("Show phone notifications on this PC"), settings);
+    settingsLayout->addRow(QStringLiteral("Notifications"), desktopNotifyCheck_);
+    ringDurationSpin_ = new QSpinBox(settings);
+    ringDurationSpin_->setRange(5, 600);
+    ringDurationSpin_->setSuffix(QStringLiteral(" s"));
+    settingsLayout->addRow(QStringLiteral("Ring duration"), ringDurationSpin_);
     settingsLayout->addRow(new QLabel(
         QStringLiteral("Messages are kept only in RAM and removed after reply/dismiss."),
         settings));
@@ -147,6 +174,10 @@ void MainWindow::buildUi()
     connect(forgetButton, &QPushButton::clicked, this, &MainWindow::forgetSelected);
     connect(clipboardButton, &QPushButton::clicked, this, &MainWindow::sendClipboard);
     connect(fileButton, &QPushButton::clicked, this, &MainWindow::sendFile);
+    connect(ringButton, &QPushButton::clicked, this, &MainWindow::ringSelected);
+    connect(stopRingButton, &QPushButton::clicked, this,
+            &MainWindow::stopRingingSelected);
+    connect(lockButton, &QPushButton::clicked, this, &MainWindow::lockSelected);
     connect(replyButton, &QPushButton::clicked, this, &MainWindow::replySelected);
     connect(dismissButton, &QPushButton::clicked, this, &MainWindow::dismissSelected);
     connect(refreshButton, &QPushButton::clicked, this, &MainWindow::refreshDevices);
@@ -256,6 +287,17 @@ void MainWindow::onEvent(const QString &name, const QJsonObject &data)
     } else if (name == QStringLiteral("file_complete")) {
         statusLabel_->setText(
             QStringLiteral("File complete: ") + data.value("path").toString());
+    } else if (name == QStringLiteral("command_result")) {
+        const QString cmd = data.value("cmd").toString();
+        const QString label = cmd == QStringLiteral("ring")
+            ? QStringLiteral("Ring")
+            : cmd == QStringLiteral("lock") ? QStringLiteral("Lock")
+                                            : cmd;
+        if (data.value("ok").toBool())
+            statusLabel_->setText(label + QStringLiteral(" command accepted"));
+        else
+            statusLabel_->setText(label + QStringLiteral(" command failed: ")
+                                  + data.value("error").toString());
     } else if (name == QStringLiteral("file_error") || name == QStringLiteral("security")
                || name == QStringLiteral("peer_error")
                || name == QStringLiteral("connection_failed")
@@ -315,6 +357,48 @@ void MainWindow::sendFile()
     const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("Send file"));
     if (!path.isEmpty() && !engine_->sendFile(uuid, path))
         statusLabel_->setText(QStringLiteral("Cannot send file: peer not connected"));
+}
+
+void MainWindow::ringSelected()
+{
+    const QString uuid = selectedUuid(pairedList_);
+    if (uuid.isEmpty()) {
+        statusLabel_->setText(QStringLiteral("Select a paired phone first"));
+        return;
+    }
+    if (engine_->ringPhone(uuid, ringDurationSpin_->value()))
+        statusLabel_->setText(QStringLiteral("Ring command sent"));
+    else
+        statusLabel_->setText(
+            QStringLiteral("Cannot ring: phone offline or ring permission disabled"));
+}
+
+void MainWindow::stopRingingSelected()
+{
+    const QString uuid = selectedUuid(pairedList_);
+    if (uuid.isEmpty()) {
+        statusLabel_->setText(QStringLiteral("Select a paired phone first"));
+        return;
+    }
+    if (engine_->stopRingingPhone(uuid))
+        statusLabel_->setText(QStringLiteral("Stop-ring command sent"));
+    else
+        statusLabel_->setText(
+            QStringLiteral("Cannot stop ringing: phone offline or ring permission disabled"));
+}
+
+void MainWindow::lockSelected()
+{
+    const QString uuid = selectedUuid(pairedList_);
+    if (uuid.isEmpty()) {
+        statusLabel_->setText(QStringLiteral("Select a paired phone first"));
+        return;
+    }
+    if (engine_->lockPhone(uuid))
+        statusLabel_->setText(QStringLiteral("Lock command sent"));
+    else
+        statusLabel_->setText(
+            QStringLiteral("Cannot lock: phone offline or lock permission disabled"));
 }
 
 void MainWindow::replySelected()

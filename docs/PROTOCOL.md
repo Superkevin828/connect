@@ -403,7 +403,10 @@ PC → phone:
 ```
 
 Phone must only send notification content to paired peers with `notifications`
-permission. Content is held in RAM only on the PC and deleted after reply/dismiss.
+permission. LinkDrop holds content in RAM only on the PC and deletes it after
+reply/dismiss. If `notify_desktop` is enabled (default), the PC passes a copy to the
+desktop notification service over D-Bus; that service's retention policy is outside
+LinkDrop.
 
 ### 9.2 SMS (phone → PC)
 
@@ -561,9 +564,11 @@ hotspot prefix (`192.168.43.*`, `192.168.137.*`, `10.42.*`, `172.20.10.*`), show
 
 ## 11. Privacy rules (normative)
 
-1. Notification/SMS/clipboard content exists **only in RAM** on the PC. It is never
-   written to disk, logs, crash dumps, or telemetry. Logs may contain event type, UUID,
-   size and timestamp, never the text/title/body.
+1. Notification/SMS/clipboard content exists **only in LinkDrop RAM** on the PC. It is
+   never written to LinkDrop files, logs, crash dumps, or telemetry. Optional desktop
+   notification mirroring hands the content to the desktop notification service; its
+   retention policy is outside LinkDrop and can be disabled with `notify_desktop`. Logs
+   may contain event type, UUID, size and timestamp, never the text/title/body.
 2. After the user replies to or dismisses a message, its content is deleted from PC
    memory immediately. The in-memory store is also cleared on shutdown.
 3. Clipboard password-manager hints are honored; "Don't sync passwords" defaults on.

@@ -1,8 +1,12 @@
 #include "linkdrop/platform.h"
 
+#include <QDBusConnection>
+#include <QDBusMessage>
 #include <QDateTime>
 #include <QProcess>
 #include <QStandardPaths>
+#include <QStringList>
+#include <QVariantMap>
 
 namespace linkdrop {
 namespace {
@@ -124,11 +128,36 @@ bool writeClipboard(const QString &text)
 bool sendDesktopNotification(const QString &title, const QString &body,
                              const QString &appName)
 {
+    QVariantMap hints;
+    hints.insert(QStringLiteral("desktop-entry"), QStringLiteral("linkdrop"));
+    hints.insert(QStringLiteral("urgency"), 1);
+    hints.insert(QStringLiteral("category"), QStringLiteral("im.received"));
+
+    QDBusMessage message = QDBusMessage::createMethodCall(
+        QStringLiteral("org.freedesktop.Notifications"),
+        QStringLiteral("/org/freedesktop/Notifications"),
+        QStringLiteral("org.freedesktop.Notifications"), QStringLiteral("Notify"));
+    message.setArguments({
+        appName,
+        static_cast<uint>(0),
+        QStringLiteral("linkdrop"),
+        title.left(200),
+        body.left(4000),
+        QStringList(),
+        hints,
+        8000,
+    });
+    const QDBusMessage reply =
+        QDBusConnection::sessionBus().call(message, QDBus::Block, 2500);
+    if (reply.type() == QDBusMessage::ReplyMessage)
+        return true;
+
     if (!commandExists(QStringLiteral("notify-send")) || !hasGraphicalSession())
         return false;
     QProcess process;
     process.start(QStringLiteral("notify-send"),
-                  {"-a", appName, "-t", "5000", "--", title.left(200), body.left(4000)});
+                  {"-a", appName, "-i", "linkdrop", "-t", "5000", "--",
+                   title.left(200), body.left(4000)});
     if (!process.waitForFinished(3000))
         return false;
     return process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0;
