@@ -68,8 +68,8 @@ public:
     bool setPermission(const QString &uuid, const QString &feature, bool allowed);
 
     bool sendClipboard(const QString &text, const QString &toUuid = {});
-    bool sendCurrentClipboard();
-    bool setClipboardSync(bool enabled);
+    bool sendCurrentClipboard(const QString &toUuid = {});
+    bool setClipboardAutoSend(bool enabled);
 
     bool sendNotification(const QString &title, const QString &text,
                           const QString &app = QStringLiteral("com.example.app"),

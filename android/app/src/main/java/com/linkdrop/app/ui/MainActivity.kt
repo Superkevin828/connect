@@ -25,12 +25,13 @@ class MainActivity : ComponentActivity() {
     private var sharedUri by mutableStateOf<Uri?>(null)
     private var isBound = false
     private var filePickRequested = false
+    private var clipboardSendRequested = false
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             boundService = (binder as? LinkDropService.LocalBinder)?.service
             isBound = true
-            boundService?.syncClipboardNow()
+            sendClipboardIfReady()
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
@@ -87,11 +88,16 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        boundService?.syncClipboardNow()
+        sendClipboardIfReady()
         if (filePickRequested) {
             filePickRequested = false
             filePicker.launch(arrayOf("*/*"))
         }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) sendClipboardIfReady()
     }
 
     override fun onStop() {
@@ -136,7 +142,20 @@ class MainActivity : ComponentActivity() {
         }, 500L)
     }
 
+    private fun sendClipboardIfReady() {
+        if (!clipboardSendRequested || !hasWindowFocus()) return
+        val service = boundService ?: return
+        clipboardSendRequested = false
+        service.sendClipboardFromDevice()
+    }
+
     private fun handleIntent(intent: Intent?) {
+        if (intent != null && intent.action == LinkDropService.ACTION_SEND_CLIP) {
+            intent.action = null
+            clipboardSendRequested = true
+            sendClipboardIfReady()
+            return
+        }
         if (intent != null && intent.action == LinkDropService.ACTION_SEND_FILES) {
             intent.action = null
             filePickRequested = true

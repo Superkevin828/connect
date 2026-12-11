@@ -218,6 +218,7 @@ void TestLinkDrop::settingsRoundTrip()
     QCOMPARE(loaded.downloadsPath(), QDir::cleanPath(QDir(temp.path()).filePath("downloads")));
     QVERIFY(QDir(loaded.downloadsPath()).exists());
     QCOMPARE(loaded.integer("discovery_port"), static_cast<int>(kDiscoveryPort));
+    QCOMPARE(loaded.boolean("clipboard_auto_send"), false);
 }
 
 void TestLinkDrop::netInfoHelpers()
@@ -259,7 +260,7 @@ void TestLinkDrop::engineIntegration()
     serverOptions.overrides = QJsonObject{
         {"port", 0},
         {"discovery_port", 0},
-        {"clipboard_sync", false},
+        {"clipboard_auto_send", false},
         {"downloads_dir", QDir(base).filePath("server-downloads")},
     };
     Engine server(serverOptions);
@@ -277,7 +278,7 @@ void TestLinkDrop::engineIntegration()
     clientOptions.overrides = QJsonObject{
         {"port", 0},
         {"discovery_port", 0},
-        {"clipboard_sync", false},
+        {"clipboard_auto_send", false},
         {"known_gateway_probe", false},
         {"hotspot_ips", QJsonArray()},
         {"extra_probe_hosts", QJsonArray()},

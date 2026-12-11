@@ -87,10 +87,6 @@ class LinkDropService : Service() {
     @Volatile private var lastLocalClipboardHash = ""
     @Volatile private var lastAppliedRemoteHash = ""
 
-    private val clipboardListener = ClipboardManager.OnPrimaryClipChangedListener {
-        handleLocalClipboard()
-    }
-
     override fun onCreate() {
         super.onCreate()
         createChannels()
@@ -163,7 +159,6 @@ class LinkDropService : Service() {
             peerDiscovery.start(Protocol.APP_PORT)
 
             clipboardManager = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            clipboardManager?.addPrimaryClipChangedListener(clipboardListener)
 
             scope.launch {
                 EventBus.relays.collect { relay -> forwardRelay(relay) }
@@ -173,7 +168,6 @@ class LinkDropService : Service() {
             AppState.setRunning(true)
             AppState.setStatus("Running")
             updateForeground()
-            syncClipboardNow()
 
             scope.launch {
                 delay(1500)
@@ -223,7 +217,6 @@ class LinkDropService : Service() {
                     session.peer.btMac,
                 )
             }
-            syncClipboardNow()
             AppState.setStatus("Connected to ${session.peer.name}")
         }
         refreshSessions()
@@ -533,7 +526,6 @@ class LinkDropService : Service() {
         sessionsByUuid[pending.uuid]?.forEach { id -> sessions[id]?.trusted = true }
         AppState.setPairing(null)
         AppState.announce(UiEvent.Toast("Paired with ${session.peer.name}"))
-        syncClipboardNow()
         refreshSessions()
         scope.launch {
             peers?.upsert(record)
@@ -839,9 +831,10 @@ class LinkDropService : Service() {
         }
     }
 
-    private fun broadcastToTrusted(header: JsonObject, feature: String) {
-        val peerStore = peers ?: return
+    private fun broadcastToTrusted(header: JsonObject, feature: String): Int {
+        val peerStore = peers ?: return 0
         val done = HashSet<String>()
+        var sent = 0
         for (peer in peerStore.all()) {
             if (!done.add(peer.uuid)) continue
             val allowed = when (feature) {
@@ -852,21 +845,48 @@ class LinkDropService : Service() {
                 else -> true
             }
             if (!allowed) continue
-            bestSession(peer.uuid)?.sendAsync(header)
+            val session = bestSession(peer.uuid) ?: continue
+            session.sendAsync(header)
+            sent++
+        }
+        return sent
+    }
+
+    fun sendClipboardFromDevice() {
+        val clipboard = clipboardManager
+            ?: getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val text = runCatching {
+            val clip = clipboard.primaryClip
+            if (clip == null || clip.itemCount < 1) {
+                ""
+            } else {
+                clip.getItemAt(0).coerceToText(this)?.toString().orEmpty()
+            }
+        }.getOrNull().orEmpty()
+        if (text.isBlank()) {
+            AppState.announce(UiEvent.Toast("Clipboard is empty"))
+            return
+        }
+        if (settings?.dontSyncPasswords == true && looksLikePassword(text)) {
+            AppState.announce(UiEvent.Toast("Sensitive clipboard skipped"))
+            return
+        }
+        if (sendClipboard(text, force = true)) {
+            AppState.announce(UiEvent.Toast("Clipboard sent to PC"))
+        } else {
+            AppState.announce(UiEvent.Toast("No connected PC with clipboard permission"))
         }
     }
 
-    fun syncClipboardNow() {
-        handleLocalClipboard(force = true)
-    }
-
-    fun sendClipboard(text: String) {
-        if (text.isBlank() || text.toByteArray(Charsets.UTF_8).size > 100 * 1024) return
-        if (settings?.dontSyncPasswords == true && looksLikePassword(text)) return
+    fun sendClipboard(text: String, force: Boolean = false): Boolean {
+        if (text.isBlank() || text.toByteArray(Charsets.UTF_8).size > 100 * 1024) return false
+        if (settings?.dontSyncPasswords == true && looksLikePassword(text)) return false
         val hash = Protocol.sha256Hex(text)
-        if (hash == lastLocalClipboardHash || hash == lastAppliedRemoteHash) return
+        if (!force && (hash == lastLocalClipboardHash || hash == lastAppliedRemoteHash)) {
+            return false
+        }
         lastLocalClipboardHash = hash
-        broadcastToTrusted(
+        return broadcastToTrusted(
             LdJson.header("clipboard") {
                 put("text", text)
                 put("hash", hash)
@@ -874,32 +894,7 @@ class LinkDropService : Service() {
                 put("sensitive", false)
             },
             "clipboard",
-        )
-    }
-
-    private fun handleLocalClipboard(force: Boolean = false) {
-        if (!running || settings?.clipboardSync != true) return
-        val clipboard = clipboardManager ?: return
-        val clip = runCatching { clipboard.primaryClip }.getOrNull() ?: return
-        if (clip.itemCount < 1) return
-        val text = runCatching {
-            clip.getItemAt(0).coerceToText(this)?.toString()
-        }.getOrNull() ?: return
-        if (text.isBlank()) return
-        val hash = Protocol.sha256Hex(text)
-        if (hash == lastAppliedRemoteHash) return
-        if (!force && hash == lastLocalClipboardHash) return
-        if (settings?.dontSyncPasswords == true && looksLikePassword(text)) return
-        lastLocalClipboardHash = hash
-        broadcastToTrusted(
-            LdJson.header("clipboard") {
-                put("text", text)
-                put("hash", hash)
-                put("ts", System.currentTimeMillis())
-                put("sensitive", false)
-            },
-            "clipboard",
-        )
+        ) > 0
     }
 
     private fun looksLikePassword(text: String): Boolean {
@@ -1217,6 +1212,14 @@ class LinkDropService : Service() {
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        val sendClip = PendingIntent.getActivity(
+            this,
+            4,
+            Intent(this, MainActivity::class.java)
+                .setAction(ACTION_SEND_CLIP)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
         val lock = PendingIntent.getService(
             this,
             2,
@@ -1244,6 +1247,7 @@ class LinkDropService : Service() {
             .setContentIntent(content)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
+            .addAction(0, "Send clip", sendClip)
             .addAction(0, "Lock", lock)
             .addAction(0, "Send files", sendFiles)
             .addAction(0, "Stop", stop)
@@ -1265,7 +1269,6 @@ class LinkDropService : Service() {
         running = false
         discovery?.stop()
         tcp?.close()
-        clipboardManager?.removePrimaryClipChangedListener(clipboardListener)
         sessions.values.toList().forEach { it.close("service stopped") }
         files?.cancelAll()
         messages.clear()
@@ -1322,6 +1325,7 @@ class LinkDropService : Service() {
         const val ACTION_STOP = "com.linkdrop.app.action.STOP_SERVICE"
         const val ACTION_LOCK = "com.linkdrop.app.action.LOCK_PEERS"
         const val ACTION_SEND_FILES = "com.linkdrop.app.action.SEND_FILES"
+        const val ACTION_SEND_CLIP = "com.linkdrop.app.action.SEND_CLIP"
         private const val CHANNEL_SERVICE = "service"
         private const val NOTIFICATION_ID = 41
     }

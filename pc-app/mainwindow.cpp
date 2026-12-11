@@ -102,9 +102,10 @@ MainWindow::MainWindow(QWidget *parent)
                 .arg(engine_->port()));
         statusLabel_->setText(QStringLiteral("Listening"));
     }
-    clipboardCheck_->setChecked(engine_->settings().boolean("clipboard_sync", true));
+    clipboardCheck_->setChecked(
+        engine_->settings().boolean("clipboard_auto_send", false));
     connect(clipboardCheck_, &QCheckBox::toggled, this, [this](bool checked) {
-        engine_->setClipboardSync(checked);
+        engine_->setClipboardAutoSend(checked);
     });
     desktopNotifyCheck_->setChecked(engine_->settings().boolean("notify_desktop", true));
     connect(desktopNotifyCheck_, &QCheckBox::toggled, this, [this](bool checked) {
@@ -386,8 +387,12 @@ void MainWindow::buildUi()
     auto *settingsLayout = new QFormLayout(settings);
     settingsLayout->setHorizontalSpacing(28);
     settingsLayout->setVerticalSpacing(14);
-    clipboardCheck_ = new QCheckBox(QStringLiteral("Sync clipboard"), settings);
-    settingsLayout->addRow(QStringLiteral("Clipboard"), clipboardCheck_);
+    clipboardCheck_ = new QCheckBox(
+        QStringLiteral("Send copied text automatically"), settings);
+    clipboardCheck_->setObjectName(QStringLiteral("clipboardAutoSendCheck"));
+    clipboardCheck_->setToolTip(
+        QStringLiteral("Off by default to avoid background clipboard polling"));
+    settingsLayout->addRow(QStringLiteral("Auto-send clipboard"), clipboardCheck_);
     desktopNotifyCheck_ =
         new QCheckBox(QStringLiteral("Show phone notifications on this PC"), settings);
     settingsLayout->addRow(QStringLiteral("Notifications"), desktopNotifyCheck_);

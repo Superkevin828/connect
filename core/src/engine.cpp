@@ -298,7 +298,7 @@ void Engine::startTimers()
     networkTimer_.start();
     reconnectTimer_.start();
     heartbeatTimer_.start();
-    if (settings_.boolean("clipboard_sync", true))
+    if (settings_.boolean("clipboard_auto_send", false))
         clipboardTimer_.start();
 }
 
@@ -447,7 +447,7 @@ void Engine::registerSession(PeerSession *session)
         peers_.touch(session->uuid(), session->endpoint(), session->btMac());
         for (PeerSession *other : sessions_.value(session->uuid()))
             other->setTrusted(true);
-        if (settings_.boolean("clipboard_sync", true)) {
+        if (settings_.boolean("clipboard_auto_send", false)) {
             lastLocalClipboardHash_.clear();
             QTimer::singleShot(0, this, &Engine::clipboardTick);
         }
@@ -971,7 +971,7 @@ void Engine::storePairedPeer(PeerSession *session)
     session->setTrusted(true);
     for (PeerSession *other : sessions_.value(session->uuid()))
         other->setTrusted(true);
-    if (settings_.boolean("clipboard_sync", true)) {
+    if (settings_.boolean("clipboard_auto_send", false)) {
         lastLocalClipboardHash_.clear();
         QTimer::singleShot(0, this, &Engine::clipboardTick);
     }
@@ -1199,19 +1199,19 @@ bool Engine::sendClipboard(const QString &text, const QString &toUuid)
     return sent > 0;
 }
 
-bool Engine::sendCurrentClipboard()
+bool Engine::sendCurrentClipboard(const QString &toUuid)
 {
     const ClipboardData clipboard = readClipboard();
     if (!clipboard.valid || clipboard.text.isEmpty())
         return false;
     if (clipboard.sensitive && !settings_.boolean("sync_passwords", false))
         return false;
-    return sendClipboard(clipboard.text);
+    return sendClipboard(clipboard.text, toUuid);
 }
 
-bool Engine::setClipboardSync(bool enabled)
+bool Engine::setClipboardAutoSend(bool enabled)
 {
-    settings_.set("clipboard_sync", enabled);
+    settings_.set("clipboard_auto_send", enabled);
     if (enabled && running_)
         clipboardTimer_.start();
     else if (!enabled)
@@ -1221,7 +1221,7 @@ bool Engine::setClipboardSync(bool enabled)
 
 void Engine::clipboardTick()
 {
-    if (!settings_.boolean("clipboard_sync", true))
+    if (!settings_.boolean("clipboard_auto_send", false))
         return;
     const ClipboardData clipboard = readClipboard();
     if (!clipboard.valid || clipboard.text.isEmpty())
@@ -1498,7 +1498,7 @@ bool Engine::sendFile(const QString &uuid, const QString &path)
 bool Engine::updateSetting(const QString &key, const QJsonValue &value)
 {
     settings_.set(key, value);
-    if (key == QStringLiteral("clipboard_sync")) {
+    if (key == QStringLiteral("clipboard_auto_send")) {
         if (value.toBool())
             clipboardTimer_.start();
         else

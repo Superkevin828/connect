@@ -445,8 +445,9 @@ requirements on Android). PC shows the reply only in RAM.
 
 Loop prevention:
 
-* Sender sends only when the clipboard text hash differs from the last text it observed
-  or last applied.
+* Automatic senders send only when the clipboard text hash differs from the last text
+  they observed or last applied. A manual Send clip action always attempts to send the
+  current text.
 * Receiver applies only if `hash` differs from its current clipboard hash and differs
   from the last applied remote hash. It then remembers `(hash, ts)` so it will not echo
   the same value back.
@@ -458,14 +459,18 @@ Loop prevention:
   (`x-kde-passwordManagerHint` / `application/x-kde-passwordManagerHint`). If the
   receiver has "Don't sync passwords" enabled (default **on**), sensitive entries are
   dropped and never logged. Size limit: 100 KB of text.
-* Toggle: settings `clipboard_sync` (global) and per-peer permission.
+* Sending is manual on Android: the Send clip app button and foreground notification
+  action send the current clipboard text. Automatic PC clipboard polling and Android
+  foreground resync are disabled. The PC auto-send timer is opt-in through
+  `clipboard_auto_send` and off by default. Android's `clipboard_sync` setting controls
+  whether received PC clipboard text is applied. Per-peer clipboard permission still
+  gates both directions.
 
 Implementation note (non-normative): the PC client uses the native Qt clipboard and does
-not require `wl-clipboard`, `xclip`, or `xsel`. Both clients force a current-clipboard
-check after pairing or when a trusted connection is established. Android watches for
-clipboard changes while running and rechecks on foreground entry; Android 10+ prevents
-background applications from reading the clipboard, so background-only changes cannot be
-mirrored automatically.
+not require `wl-clipboard`, `xclip`, or `xsel`. Android does not register a clipboard
+change listener; Send clip reads the clipboard once, when invoked from the focused app.
+The notification action opens LinkDrop briefly to gain clipboard access because Android
+10+ prevents background applications from reading the clipboard.
 
 ### 9.4 Commands
 

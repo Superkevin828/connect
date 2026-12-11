@@ -29,7 +29,7 @@ QJsonObject defaultSettings()
     o.insert("extra_probe_hosts", QJsonArray());
     o.insert("extra_probe_endpoints", QJsonArray());
     o.insert("hotspot_ips", QJsonArray{"192.168.43.1", "192.168.137.1", "10.42.0.1", "172.20.10.1"});
-    o.insert("clipboard_sync", true);
+    o.insert("clipboard_auto_send", false);
     o.insert("sync_passwords", false);
     o.insert("downloads_dir", "");
     o.insert("auto_accept_files", true);

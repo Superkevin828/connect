@@ -121,13 +121,17 @@ fun SettingsScreen(
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
                 Text("Sharing", style = MaterialTheme.typography.titleMedium)
                 SwitchRow(
-                    "Clipboard sync",
-                    "Share copied text; Android checks again when LinkDrop is opened",
+                    "Receive clipboard",
+                    "Apply clipboard items from your PC; use Send clip to push copied text",
                     clipboardSync,
                 ) {
                     clipboardSync = it
                 }
-                SwitchRow("Skip passwords", "Do not sync sensitive clipboard items", dontSyncPasswords) {
+                SwitchRow(
+                    "Skip passwords",
+                    "Do not send or apply sensitive clipboard items",
+                    dontSyncPasswords,
+                ) {
                     dontSyncPasswords = it
                 }
                 SwitchRow("Start on boot", "Run LinkDrop after the phone restarts", startOnBoot) {

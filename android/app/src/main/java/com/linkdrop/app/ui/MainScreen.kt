@@ -131,6 +131,24 @@ fun MainScreen(
                     }
                 },
                 actions = {
+                    TextButton(
+                        onClick = {
+                            val active = service
+                            if (active != null) {
+                                active.sendClipboardFromDevice()
+                            } else {
+                                Toast.makeText(
+                                    context,
+                                    "LinkDrop is starting",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        },
+                    ) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = null)
+                        Spacer(Modifier.width(4.dp))
+                        Text("Send clip")
+                    }
                     IconButton(
                         onClick = {
                             context.startActivity(Intent(context, SettingsActivity::class.java))
