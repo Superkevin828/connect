@@ -1124,7 +1124,7 @@ class LinkDropService : Service() {
             AppState.announce(UiEvent.Toast("Lock permission is disabled"))
             return
         }
-        val sent = allowed.count(::sendLock)
+        val sent = allowed.count { sendLock(it) }
         AppState.announce(
             UiEvent.Toast(
                 if (sent > 0) "Lock request sent" else "No paired device is online",

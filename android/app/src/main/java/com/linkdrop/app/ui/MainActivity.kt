@@ -137,7 +137,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
-        if (intent?.action == LinkDropService.ACTION_SEND_FILES) {
+        if (intent != null && intent.action == LinkDropService.ACTION_SEND_FILES) {
             intent.action = null
             filePickRequested = true
             if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
