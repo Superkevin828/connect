@@ -29,6 +29,7 @@ import com.linkdrop.app.identity.PeerRecord
 import com.linkdrop.app.identity.PeerStore
 import com.linkdrop.app.identity.SettingsStore
 import com.linkdrop.app.identity.verify
+import com.linkdrop.app.ui.MainActivity
 import com.linkdrop.app.util.AppState
 import com.linkdrop.app.util.DiscoveredDevice
 import com.linkdrop.app.util.EventBus
@@ -99,6 +100,10 @@ class LinkDropService : Service() {
         if (intent?.action == ACTION_STOP) {
             stopSelf()
             return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_LOCK) {
+            lockConnectedPeers()
+            return START_STICKY
         }
         startForeground(NOTIFICATION_ID, foregroundNotification("Starting…"))
         if (initialized.compareAndSet(false, true)) {
@@ -1094,11 +1099,37 @@ class LinkDropService : Service() {
             AppState.announce(UiEvent.Toast("Lock permission is disabled"))
             return
         }
-        bestSession(uuid)?.sendAsync(
+        if (!sendLock(peer))
+            AppState.announce(UiEvent.Toast("Peer is offline"))
+    }
+
+    private fun sendLock(peer: PeerRecord): Boolean {
+        val session = bestSession(peer.uuid) ?: return false
+        session.sendAsync(
             LdJson.header("command") {
                 put("cmd", "lock")
             },
-        ) ?: AppState.announce(UiEvent.Toast("Peer is offline"))
+        )
+        return true
+    }
+
+    private fun lockConnectedPeers() {
+        val all = peers?.all().orEmpty()
+        if (all.isEmpty()) {
+            AppState.announce(UiEvent.Toast("Pair a device first"))
+            return
+        }
+        val allowed = all.filter { it.permissions.lock }
+        if (allowed.isEmpty()) {
+            AppState.announce(UiEvent.Toast("Lock permission is disabled"))
+            return
+        }
+        val sent = allowed.count(::sendLock)
+        AppState.announce(
+            UiEvent.Toast(
+                if (sent > 0) "Lock request sent" else "No paired device is online",
+            ),
+        )
     }
 
     fun reconnectAll() {
@@ -1186,6 +1217,20 @@ class LinkDropService : Service() {
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        val lock = PendingIntent.getService(
+            this,
+            2,
+            Intent(this, LinkDropService::class.java).setAction(ACTION_LOCK),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val sendFiles = PendingIntent.getActivity(
+            this,
+            3,
+            Intent(this, MainActivity::class.java)
+                .setAction(ACTION_SEND_FILES)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
         val stop = PendingIntent.getService(
             this,
             1,
@@ -1199,6 +1244,8 @@ class LinkDropService : Service() {
             .setContentIntent(content)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
+            .addAction(0, "Lock", lock)
+            .addAction(0, "Send files", sendFiles)
             .addAction(0, "Stop", stop)
             .build()
     }
@@ -1273,6 +1320,8 @@ class LinkDropService : Service() {
 
     companion object {
         const val ACTION_STOP = "com.linkdrop.app.action.STOP_SERVICE"
+        const val ACTION_LOCK = "com.linkdrop.app.action.LOCK_PEERS"
+        const val ACTION_SEND_FILES = "com.linkdrop.app.action.SEND_FILES"
         private const val CHANNEL_SERVICE = "service"
         private const val NOTIFICATION_ID = 41
     }

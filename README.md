@@ -109,9 +109,10 @@ the Wi-Fi TCP path; Bluetooth RFCOMM is not implemented yet. Clipboard changes a
 while LinkDrop is running, and the current clipboard is rechecked when the app comes to
 the foreground or a trusted device connects. Android 10+ blocks clipboard reads while
 the app is fully in the background, so changes made only in the background cannot be
-mirrored automatically. Android SDK installation and Android builds are intentionally
-out of scope for this environment. See [`docs/ANDROID_PLAN.md`](docs/ANDROID_PLAN.md)
-for API mappings and testing plans.
+mirrored automatically. The foreground service notification provides Lock, Send files,
+and Stop actions. Android SDK installation and Android builds are intentionally out of
+scope for this environment. See [`docs/ANDROID_PLAN.md`](docs/ANDROID_PLAN.md) for API
+mappings and testing plans.
 
 To build a debug APK without a local Android SDK, open
 [`build_apk_colab.ipynb`](build_apk_colab.ipynb) in Google Colab. It installs JDK 17 and

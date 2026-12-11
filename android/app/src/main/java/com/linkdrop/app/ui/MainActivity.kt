@@ -17,12 +17,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
 import com.linkdrop.app.net.LinkDropService
 
 class MainActivity : ComponentActivity() {
     private var boundService by mutableStateOf<LinkDropService?>(null)
     private var sharedUri by mutableStateOf<Uri?>(null)
     private var isBound = false
+    private var filePickRequested = false
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
@@ -86,6 +88,10 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         boundService?.syncClipboardNow()
+        if (filePickRequested) {
+            filePickRequested = false
+            filePicker.launch(arrayOf("*/*"))
+        }
     }
 
     override fun onStop() {
@@ -131,6 +137,15 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
+        if (intent?.action == LinkDropService.ACTION_SEND_FILES) {
+            intent.action = null
+            filePickRequested = true
+            if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                filePickRequested = false
+                filePicker.launch(arrayOf("*/*"))
+            }
+            return
+        }
         if (intent?.action != Intent.ACTION_SEND) return
         @Suppress("DEPRECATION")
         val uri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
