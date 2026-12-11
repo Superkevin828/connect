@@ -14,7 +14,10 @@ simulator, plus Kotlin/Jetpack Compose for Android. The protocol is documented i
 - Six-digit pairing code with confirmation on both devices.
 - Discovery over mDNS, UDP broadcast/multicast, gateway/hotspot probes, and last-known
   endpoints. Bluetooth RFCOMM transport is specified but not implemented in this build.
-- Clipboard sync with sensitive-data filtering and a 100 KiB limit.
+- Bidirectional clipboard sync through the native Qt clipboard, with sensitive-data
+  filtering, a 100 KiB limit, and resync after a trusted device connects. Android
+  rechecks its clipboard when LinkDrop opens or returns to the foreground because
+  Android 10+ restricts background reads.
 - RAM-only notification and SMS relay; content is removed after reply or dismissal.
 - Phone notifications mirrored into the Linux desktop notification center over D-Bus
   with an audible alert and Reply/Dismiss actions where supported; all configurable
@@ -102,9 +105,13 @@ Useful options: `--config <path>`, `--port 0`, `--discovery-port 0`,
 ## Android
 
 Kotlin/Compose sources and Gradle files live in `android/`. The Android app implements
-the Wi-Fi TCP path; Bluetooth RFCOMM is not implemented yet. Android SDK installation and
-Android builds are intentionally out of scope for this environment. See
-[`docs/ANDROID_PLAN.md`](docs/ANDROID_PLAN.md) for API mappings and testing plans.
+the Wi-Fi TCP path; Bluetooth RFCOMM is not implemented yet. Clipboard changes are sent
+while LinkDrop is running, and the current clipboard is rechecked when the app comes to
+the foreground or a trusted device connects. Android 10+ blocks clipboard reads while
+the app is fully in the background, so changes made only in the background cannot be
+mirrored automatically. Android SDK installation and Android builds are intentionally
+out of scope for this environment. See [`docs/ANDROID_PLAN.md`](docs/ANDROID_PLAN.md)
+for API mappings and testing plans.
 
 To build a debug APK without a local Android SDK, open
 [`build_apk_colab.ipynb`](build_apk_colab.ipynb) in Google Colab. It installs JDK 17 and

@@ -168,6 +168,7 @@ class LinkDropService : Service() {
             AppState.setRunning(true)
             AppState.setStatus("Running")
             updateForeground()
+            syncClipboardNow()
 
             scope.launch {
                 delay(1500)
@@ -217,6 +218,7 @@ class LinkDropService : Service() {
                     session.peer.btMac,
                 )
             }
+            syncClipboardNow()
             AppState.setStatus("Connected to ${session.peer.name}")
         }
         refreshSessions()
@@ -526,6 +528,7 @@ class LinkDropService : Service() {
         sessionsByUuid[pending.uuid]?.forEach { id -> sessions[id]?.trusted = true }
         AppState.setPairing(null)
         AppState.announce(UiEvent.Toast("Paired with ${session.peer.name}"))
+        syncClipboardNow()
         refreshSessions()
         scope.launch {
             peers?.upsert(record)
@@ -848,6 +851,10 @@ class LinkDropService : Service() {
         }
     }
 
+    fun syncClipboardNow() {
+        handleLocalClipboard(force = true)
+    }
+
     fun sendClipboard(text: String) {
         if (text.isBlank() || text.toByteArray(Charsets.UTF_8).size > 100 * 1024) return
         if (settings?.dontSyncPasswords == true && looksLikePassword(text)) return
@@ -865,15 +872,18 @@ class LinkDropService : Service() {
         )
     }
 
-    private fun handleLocalClipboard() {
+    private fun handleLocalClipboard(force: Boolean = false) {
         if (!running || settings?.clipboardSync != true) return
         val clipboard = clipboardManager ?: return
-        val clip = clipboard.primaryClip ?: return
+        val clip = runCatching { clipboard.primaryClip }.getOrNull() ?: return
         if (clip.itemCount < 1) return
-        val text = clip.getItemAt(0).coerceToText(this)?.toString() ?: return
+        val text = runCatching {
+            clip.getItemAt(0).coerceToText(this)?.toString()
+        }.getOrNull() ?: return
         if (text.isBlank()) return
         val hash = Protocol.sha256Hex(text)
-        if (hash == lastLocalClipboardHash || hash == lastAppliedRemoteHash) return
+        if (hash == lastAppliedRemoteHash) return
+        if (!force && hash == lastLocalClipboardHash) return
         if (settings?.dontSyncPasswords == true && looksLikePassword(text)) return
         lastLocalClipboardHash = hash
         broadcastToTrusted(

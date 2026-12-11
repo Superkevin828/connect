@@ -28,6 +28,7 @@ class MainActivity : ComponentActivity() {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             boundService = (binder as? LinkDropService.LocalBinder)?.service
             isBound = true
+            boundService?.syncClipboardNow()
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
@@ -80,6 +81,11 @@ class MainActivity : ComponentActivity() {
                 Context.BIND_AUTO_CREATE,
             )
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        boundService?.syncClipboardNow()
     }
 
     override fun onStop() {

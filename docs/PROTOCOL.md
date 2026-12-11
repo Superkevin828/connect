@@ -460,6 +460,13 @@ Loop prevention:
   dropped and never logged. Size limit: 100 KB of text.
 * Toggle: settings `clipboard_sync` (global) and per-peer permission.
 
+Implementation note (non-normative): the PC client uses the native Qt clipboard and does
+not require `wl-clipboard`, `xclip`, or `xsel`. Both clients force a current-clipboard
+check after pairing or when a trusted connection is established. Android watches for
+clipboard changes while running and rechecks on foreground entry; Android 10+ prevents
+background applications from reading the clipboard, so background-only changes cannot be
+mirrored automatically.
+
 ### 9.4 Commands
 
 ```json

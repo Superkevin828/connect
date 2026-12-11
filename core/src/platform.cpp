@@ -2,9 +2,12 @@
 
 #include "desktop_notifier.h"
 
+#include <QClipboard>
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDateTime>
+#include <QGuiApplication>
+#include <QMimeData>
 #include <QProcess>
 #include <QStandardPaths>
 #include <QStringList>
@@ -63,6 +66,26 @@ QString notificationSoundFile()
 ClipboardData readClipboard()
 {
     ClipboardData result;
+    if (auto *application =
+            qobject_cast<QGuiApplication *>(QCoreApplication::instance())) {
+        QClipboard *clipboard = application->clipboard();
+        if (clipboard) {
+            const QMimeData *mime = clipboard->mimeData(QClipboard::Clipboard);
+            if (mime) {
+                result.sensitive =
+                    mime->hasFormat(QStringLiteral("x-kde-passwordManagerHint"))
+                    || mime->hasFormat(
+                        QStringLiteral("application/x-kde-passwordManagerHint"));
+            }
+            result.text = clipboard->text(QClipboard::Clipboard);
+            if (!result.text.isEmpty()
+                && result.text.toUtf8().size() <= kMaxClipboardBytes) {
+                result.valid = true;
+            }
+            return result;
+        }
+    }
+
     if (commandExists(QStringLiteral("wl-paste"))) {
         const QByteArray types = runProcess({"wl-paste", "--list-types"}, 1500);
         result.sensitive = types.toLower().contains("passwordmanagerhint");
@@ -106,6 +129,13 @@ bool writeClipboard(const QString &text)
     const QByteArray raw = text.toUtf8();
     if (raw.isEmpty() || raw.size() > kMaxClipboardBytes)
         return false;
+    if (auto *application =
+            qobject_cast<QGuiApplication *>(QCoreApplication::instance())) {
+        if (QClipboard *clipboard = application->clipboard()) {
+            clipboard->setText(text, QClipboard::Clipboard);
+            return true;
+        }
+    }
     if (commandExists(QStringLiteral("wl-copy"))
         && !qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY")) {
         QProcess process;

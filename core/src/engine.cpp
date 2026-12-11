@@ -11,10 +11,13 @@
 #include "linkdrop/peer_session.h"
 #include "linkdrop/udp_discovery.h"
 
+#include <QClipboard>
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QHostAddress>
 #include <QJsonDocument>
 #include <QRandomGenerator>
@@ -96,6 +99,13 @@ Engine::Engine(const Options &options, QObject *parent)
     connect(&networkTimer_, &QTimer::timeout, this, &Engine::networkTick);
     connect(&heartbeatTimer_, &QTimer::timeout, this, &Engine::heartbeat);
     connect(&clipboardTimer_, &QTimer::timeout, this, &Engine::clipboardTick);
+    if (auto *application =
+            qobject_cast<QGuiApplication *>(QCoreApplication::instance())) {
+        if (QClipboard *clipboard = application->clipboard()) {
+            connect(clipboard, &QClipboard::dataChanged, this,
+                    &Engine::clipboardTick);
+        }
+    }
     connect(&reconnectTimer_, &QTimer::timeout, this, [this] {
         for (const Peer &peer : peers_.all()) {
             if (!tcpSession(peer.uuid))
@@ -282,7 +292,8 @@ void Engine::startTimers()
     reconnectTimer_.setInterval(
         qMax(1000, static_cast<int>(settings_.number("reconnect_interval", 8.0) * 1000)));
     heartbeatTimer_.setInterval(20000);
-    clipboardTimer_.setInterval(1200);
+    clipboardTimer_.setInterval(
+        qobject_cast<QGuiApplication *>(QCoreApplication::instance()) ? 2000 : 1200);
     beaconTimer_.start();
     networkTimer_.start();
     reconnectTimer_.start();
@@ -436,6 +447,10 @@ void Engine::registerSession(PeerSession *session)
         peers_.touch(session->uuid(), session->endpoint(), session->btMac());
         for (PeerSession *other : sessions_.value(session->uuid()))
             other->setTrusted(true);
+        if (settings_.boolean("clipboard_sync", true)) {
+            lastLocalClipboardHash_.clear();
+            QTimer::singleShot(0, this, &Engine::clipboardTick);
+        }
     }
 
     QJsonObject info = discovered_.value(session->uuid());
@@ -956,6 +971,10 @@ void Engine::storePairedPeer(PeerSession *session)
     session->setTrusted(true);
     for (PeerSession *other : sessions_.value(session->uuid()))
         other->setTrusted(true);
+    if (settings_.boolean("clipboard_sync", true)) {
+        lastLocalClipboardHash_.clear();
+        QTimer::singleShot(0, this, &Engine::clipboardTick);
+    }
     pendingPairs_.remove(session->uuid());
     emitEvent(QStringLiteral("paired"),
               {{"uuid", peer.uuid},

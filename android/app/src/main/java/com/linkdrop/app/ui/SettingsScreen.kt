@@ -120,7 +120,11 @@ fun SettingsScreen(
         Card {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
                 Text("Sharing", style = MaterialTheme.typography.titleMedium)
-                SwitchRow("Clipboard sync", "Share copied text with paired devices", clipboardSync) {
+                SwitchRow(
+                    "Clipboard sync",
+                    "Share copied text; Android checks again when LinkDrop is opened",
+                    clipboardSync,
+                ) {
                     clipboardSync = it
                 }
                 SwitchRow("Skip passwords", "Do not sync sensitive clipboard items", dontSyncPasswords) {

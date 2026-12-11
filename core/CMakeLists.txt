@@ -39,7 +39,7 @@ target_include_directories(linkdrop-core
 
 target_link_libraries(linkdrop-core
     PUBLIC Qt6::Core Qt6::Network Qt6::DBus
-    PRIVATE OpenSSL::SSL OpenSSL::Crypto PkgConfig::AVAHI
+    PRIVATE Qt6::Gui OpenSSL::SSL OpenSSL::Crypto PkgConfig::AVAHI
 )
 
 target_compile_options(linkdrop-core PRIVATE -Wall -Wextra -Wpedantic)
