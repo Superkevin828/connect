@@ -6,8 +6,11 @@
 #include <QApplication>
 #include <QCheckBox>
 #include <QCloseEvent>
+#include <QColor>
 #include <QFileDialog>
+#include <QFileInfo>
 #include <QFormLayout>
+#include <QGridLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
 #include <QIcon>
@@ -16,19 +19,62 @@
 #include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
+#include <QList>
 #include <QListWidget>
 #include <QMenu>
 #include <QMessageBox>
+#include <QPainter>
 #include <QPlainTextEdit>
+#include <QPixmap>
 #include <QPushButton>
+#include <QSizePolicy>
 #include <QSpinBox>
+#include <QStackedWidget>
 #include <QStyle>
 #include <QSystemTrayIcon>
 #include <QTabWidget>
 #include <QTimer>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 using namespace linkdrop;
+
+namespace {
+
+QPixmap statusDot(const QColor &color, int diameter = 14)
+{
+    QPixmap pixmap(diameter, diameter);
+    pixmap.fill(Qt::transparent);
+    QPainter painter(&pixmap);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(color);
+    painter.drawEllipse(1, 1, diameter - 2, diameter - 2);
+    return pixmap;
+}
+
+bool isConnected(const QJsonObject &peer)
+{
+    return !peer.value("transports").toArray().isEmpty();
+}
+
+QString friendlyStatus(const QJsonObject &peer)
+{
+    QString status = peer.value("status").toString();
+    status.replace(QStringLiteral("- searching..."),
+                   QStringLiteral("– searching…"));
+    return status;
+}
+
+QIcon actionIcon(const QString &themeName, QStyle::StandardPixmap fallback)
+{
+    const QIcon themed = QIcon::fromTheme(themeName);
+    if (!themed.isNull())
+        return themed;
+    return QApplication::style()->standardIcon(fallback);
+}
+
+} // namespace
 
 MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent)
@@ -155,6 +201,9 @@ void MainWindow::buildUi()
 {
     auto *central = new QWidget(this);
     auto *layout = new QVBoxLayout(central);
+    layout->setContentsMargins(18, 16, 18, 16);
+    layout->setSpacing(10);
+
     identityLabel_ = new QLabel(central);
     identityLabel_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     statusLabel_ = new QLabel(QStringLiteral("Starting..."), central);
@@ -165,51 +214,164 @@ void MainWindow::buildUi()
     layout->addWidget(tabs, 1);
 
     auto *devices = new QWidget(tabs);
-    auto *deviceLayout = new QHBoxLayout(devices);
-    auto *pairedBox = new QGroupBox(QStringLiteral("Paired devices"), devices);
+    auto *devicesLayout = new QVBoxLayout(devices);
+    devicesLayout->setContentsMargins(0, 0, 0, 0);
+    devicesStack_ = new QStackedWidget(devices);
+    devicesStack_->setObjectName(QStringLiteral("devicesStack"));
+    devicesLayout->addWidget(devicesStack_);
+
+    auto *listPage = new QWidget(devicesStack_);
+    auto *deviceLayout = new QHBoxLayout(listPage);
+    deviceLayout->setContentsMargins(0, 0, 0, 0);
+    deviceLayout->setSpacing(14);
+
+    auto *pairedBox = new QGroupBox(QStringLiteral("Paired devices"), listPage);
     auto *pairedLayout = new QVBoxLayout(pairedBox);
     pairedList_ = new QListWidget(pairedBox);
-    pairedLayout->addWidget(pairedList_);
-    auto *pairedButtons = new QHBoxLayout;
-    auto *connectButton = new QPushButton(QStringLiteral("Connect"), pairedBox);
-    auto *pairButton = new QPushButton(QStringLiteral("Pair"), pairedBox);
-    auto *forgetButton = new QPushButton(QStringLiteral("Forget"), pairedBox);
-    auto *clipboardButton = new QPushButton(QStringLiteral("Clipboard"), pairedBox);
-    auto *fileButton = new QPushButton(QStringLiteral("Send file"), pairedBox);
-    auto *phoneButtons = new QHBoxLayout;
-    auto *ringButton = new QPushButton(QStringLiteral("Ring phone"), pairedBox);
-    auto *stopRingButton = new QPushButton(QStringLiteral("Stop ringing"), pairedBox);
-    auto *lockButton = new QPushButton(QStringLiteral("Lock phone"), pairedBox);
-    pairedButtons->addWidget(connectButton);
-    pairedButtons->addWidget(pairButton);
-    pairedButtons->addWidget(forgetButton);
-    pairedButtons->addWidget(clipboardButton);
-    pairedButtons->addWidget(fileButton);
-    phoneButtons->addWidget(ringButton);
-    phoneButtons->addWidget(stopRingButton);
-    phoneButtons->addWidget(lockButton);
-    pairedLayout->addLayout(pairedButtons);
-    pairedLayout->addLayout(phoneButtons);
+    pairedList_->setObjectName(QStringLiteral("pairedDevicesList"));
+    pairedList_->setSpacing(4);
+    pairedList_->setIconSize(QSize(16, 16));
+    pairedLayout->addWidget(pairedList_, 1);
+    auto *pairedHint = new QLabel(
+        QStringLiteral("Select a paired device to open its action page."), pairedBox);
+    pairedHint->setObjectName(QStringLiteral("hintLabel"));
+    pairedHint->setWordWrap(true);
+    pairedLayout->addWidget(pairedHint);
 
-    auto *nearbyBox = new QGroupBox(QStringLiteral("Nearby devices"), devices);
+    auto *nearbyBox = new QGroupBox(QStringLiteral("Nearby devices"), listPage);
     auto *nearbyLayout = new QVBoxLayout(nearbyBox);
     discoveredList_ = new QListWidget(nearbyBox);
-    nearbyLayout->addWidget(discoveredList_);
+    discoveredList_->setObjectName(QStringLiteral("nearbyDevicesList"));
+    discoveredList_->setSpacing(4);
+    nearbyLayout->addWidget(discoveredList_, 1);
     auto *nearbyButtons = new QHBoxLayout;
     auto *nearbyPairButton = new QPushButton(QStringLiteral("Pair nearby"), nearbyBox);
+    nearbyPairButton->setObjectName(QStringLiteral("pairNearbyButton"));
     auto *refreshButton = new QPushButton(QStringLiteral("Refresh"), nearbyBox);
-    nearbyButtons->addWidget(nearbyPairButton);
-    nearbyButtons->addWidget(refreshButton);
+    refreshButton->setObjectName(QStringLiteral("refreshNearbyButton"));
+    nearbyButtons->addWidget(nearbyPairButton, 1);
+    nearbyButtons->addWidget(refreshButton, 1);
     nearbyLayout->addLayout(nearbyButtons);
+
     deviceLayout->addWidget(pairedBox, 1);
     deviceLayout->addWidget(nearbyBox, 1);
+    devicesStack_->addWidget(listPage);
+
+    auto *detailPage = new QWidget(devicesStack_);
+    detailPage->setObjectName(QStringLiteral("deviceDetailPage"));
+    auto *detailLayout = new QVBoxLayout(detailPage);
+    detailLayout->setContentsMargins(4, 4, 4, 4);
+    detailLayout->setSpacing(14);
+
+    auto *detailHeader = new QHBoxLayout;
+    detailHeader->setSpacing(16);
+    auto *backButton = new QPushButton(QStringLiteral("← Back"), detailPage);
+    backButton->setObjectName(QStringLiteral("backButton"));
+    backButton->setToolTip(QStringLiteral("Back to the device list"));
+    detailHeader->addWidget(backButton, 0, Qt::AlignTop);
+
+    auto *headerText = new QVBoxLayout;
+    headerText->setSpacing(2);
+    detailNameLabel_ = new QLabel(QStringLiteral("Device"), detailPage);
+    detailNameLabel_->setObjectName(QStringLiteral("deviceNameLabel"));
+    detailNameLabel_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    auto *detailStatusRow = new QHBoxLayout;
+    detailStatusRow->setSpacing(8);
+    detailDotLabel_ = new QLabel(QStringLiteral("●"), detailPage);
+    detailDotLabel_->setObjectName(QStringLiteral("deviceStatusDot"));
+    detailDotLabel_->setMinimumWidth(24);
+    detailStatusLabel_ = new QLabel(QStringLiteral("Disconnected"), detailPage);
+    detailStatusLabel_->setObjectName(QStringLiteral("deviceStatusLabel"));
+    detailStatusRow->addWidget(detailDotLabel_);
+    detailStatusRow->addWidget(detailStatusLabel_, 1);
+    headerText->addWidget(detailNameLabel_);
+    headerText->addLayout(detailStatusRow);
+    detailHeader->addLayout(headerText, 1);
+    detailLayout->addLayout(detailHeader);
+
+    auto *actionGrid = new QGridLayout;
+    actionGrid->setContentsMargins(0, 4, 0, 0);
+    actionGrid->setHorizontalSpacing(14);
+    actionGrid->setVerticalSpacing(14);
+    auto addAction = [&](const QString &objectName, const QString &text,
+                         const QIcon &icon, auto slot, bool danger = false) {
+        auto *button = new QToolButton(detailPage);
+        button->setObjectName(objectName);
+        button->setText(text);
+        button->setIcon(icon);
+        button->setIconSize(QSize(36, 36));
+        button->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+        button->setProperty("deviceAction", true);
+        button->setProperty("danger", danger);
+        button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+        button->setMinimumSize(160, 100);
+        connect(button, &QToolButton::clicked, this, slot);
+        return button;
+    };
+
+    connectActionButton_ = addAction(
+        QStringLiteral("connectDeviceButton"), QStringLiteral("Connect"),
+        actionIcon(QStringLiteral("network-wired"), QStyle::SP_DriveNetIcon),
+        &MainWindow::connectCurrentDevice);
+    fileActionButton_ = addAction(
+        QStringLiteral("sendFileButton"), QStringLiteral("Send file"),
+        actionIcon(QStringLiteral("document-send"), QStyle::SP_FileIcon),
+        &MainWindow::sendFileToCurrent);
+    clipboardActionButton_ = addAction(
+        QStringLiteral("clipboardButton"), QStringLiteral("Clipboard"),
+        actionIcon(QStringLiteral("edit-paste"), QStyle::SP_DialogSaveButton),
+        &MainWindow::sendClipboardToCurrent);
+    ringActionButton_ = addAction(
+        QStringLiteral("ringPhoneButton"), QStringLiteral("Ring phone"),
+        actionIcon(QStringLiteral("phone"), QStyle::SP_MediaVolume),
+        &MainWindow::ringCurrentDevice);
+    stopRingActionButton_ = addAction(
+        QStringLiteral("stopRingingButton"), QStringLiteral("Stop ringing"),
+        actionIcon(QStringLiteral("media-playback-stop"), QStyle::SP_MediaStop),
+        &MainWindow::stopRingingCurrent);
+    lockActionButton_ = addAction(
+        QStringLiteral("lockPhoneButton"), QStringLiteral("Lock phone"),
+        actionIcon(QStringLiteral("system-lock-screen"), QStyle::SP_DialogApplyButton),
+        &MainWindow::lockCurrentDevice);
+    pairActionButton_ = addAction(
+        QStringLiteral("pairDeviceButton"), QStringLiteral("Pair / Re-pair"),
+        actionIcon(QStringLiteral("emblem-synchronizing"), QStyle::SP_BrowserReload),
+        &MainWindow::pairCurrentDevice);
+    forgetActionButton_ = addAction(
+        QStringLiteral("forgetDeviceButton"), QStringLiteral("Forget device"),
+        actionIcon(QStringLiteral("edit-delete"), QStyle::SP_TrashIcon),
+        &MainWindow::forgetCurrentDevice, true);
+
+    QList<QToolButton *> actionButtons{
+        connectActionButton_, fileActionButton_, clipboardActionButton_,
+        ringActionButton_,    stopRingActionButton_, lockActionButton_,
+        pairActionButton_,    forgetActionButton_,
+    };
+    for (int index = 0; index < actionButtons.size(); ++index)
+        actionGrid->addWidget(actionButtons.at(index), index / 3, index % 3);
+    for (int column = 0; column < 3; ++column)
+        actionGrid->setColumnStretch(column, 1);
+    detailLayout->addLayout(actionGrid, 1);
+
+    deviceResultLabel_ = new QLabel(detailPage);
+    deviceResultLabel_->setObjectName(QStringLiteral("deviceResultLabel"));
+    deviceResultLabel_->setWordWrap(true);
+    deviceResultLabel_->setMinimumHeight(44);
+    detailLayout->addWidget(deviceResultLabel_);
+    devicesStack_->addWidget(detailPage);
+    devicesStack_->setCurrentIndex(0);
+
     tabs->addTab(devices, QStringLiteral("Devices"));
 
     auto *messages = new QWidget(tabs);
     auto *messageLayout = new QVBoxLayout(messages);
+    messageLayout->setSpacing(12);
     messageList_ = new QListWidget(messages);
+    messageList_->setObjectName(QStringLiteral("messageList"));
+    messageList_->setSpacing(4);
     messageLayout->addWidget(messageList_, 1);
     auto *replyRow = new QHBoxLayout;
+    replyRow->setSpacing(10);
     replyEdit_ = new QLineEdit(messages);
     replyEdit_->setPlaceholderText(QStringLiteral("Reply text"));
     auto *replyButton = new QPushButton(QStringLiteral("Reply"), messages);
@@ -222,6 +384,8 @@ void MainWindow::buildUi()
 
     auto *settings = new QWidget(tabs);
     auto *settingsLayout = new QFormLayout(settings);
+    settingsLayout->setHorizontalSpacing(28);
+    settingsLayout->setVerticalSpacing(14);
     clipboardCheck_ = new QCheckBox(QStringLiteral("Sync clipboard"), settings);
     settingsLayout->addRow(QStringLiteral("Clipboard"), clipboardCheck_);
     desktopNotifyCheck_ =
@@ -244,26 +408,19 @@ void MainWindow::buildUi()
     tabs->addTab(settings, QStringLiteral("Settings"));
 
     log_ = new QPlainTextEdit(central);
+    log_->setObjectName(QStringLiteral("activityLog"));
     log_->setReadOnly(true);
     log_->setMaximumBlockCount(3000);
     tabs->addTab(log_, QStringLiteral("Activity"));
 
     setCentralWidget(central);
 
-    connect(connectButton, &QPushButton::clicked, this, &MainWindow::connectSelected);
-    connect(pairButton, &QPushButton::clicked, this, &MainWindow::pairSelected);
+    connect(backButton, &QPushButton::clicked, this, &MainWindow::showDeviceList);
+    connect(pairedList_, &QListWidget::itemClicked, this, &MainWindow::openDeviceDetail);
     connect(nearbyPairButton, &QPushButton::clicked, this, &MainWindow::pairSelected);
-    connect(forgetButton, &QPushButton::clicked, this, &MainWindow::forgetSelected);
-    connect(clipboardButton, &QPushButton::clicked, this, &MainWindow::sendClipboard);
-    connect(fileButton, &QPushButton::clicked, this, &MainWindow::sendFile);
-    connect(ringButton, &QPushButton::clicked, this, &MainWindow::ringSelected);
-    connect(stopRingButton, &QPushButton::clicked, this,
-            &MainWindow::stopRingingSelected);
-    connect(lockButton, &QPushButton::clicked, this, &MainWindow::lockSelected);
+    connect(refreshButton, &QPushButton::clicked, this, &MainWindow::refreshDevices);
     connect(replyButton, &QPushButton::clicked, this, &MainWindow::replySelected);
     connect(dismissButton, &QPushButton::clicked, this, &MainWindow::dismissSelected);
-    connect(refreshButton, &QPushButton::clicked, this, &MainWindow::refreshDevices);
-    connect(pairedList_, &QListWidget::itemDoubleClicked, this, &MainWindow::connectSelected);
     refreshTimer_ = new QTimer(this);
 }
 
@@ -272,6 +429,105 @@ QString MainWindow::selectedUuid(QListWidget *list) const
     if (!list || !list->currentItem())
         return {};
     return list->currentItem()->data(Qt::UserRole).toString();
+}
+
+QJsonObject MainWindow::deviceStatus(const QString &uuid) const
+{
+    if (!engine_ || uuid.isEmpty())
+        return {};
+    for (const QJsonValue &value : engine_->peerStatus()) {
+        const QJsonObject peer = value.toObject();
+        if (peer.value("uuid").toString() == uuid)
+            return peer;
+    }
+    return {};
+}
+
+void MainWindow::openDeviceDetail(QListWidgetItem *item)
+{
+    if (!item || !devicesStack_)
+        return;
+    currentDeviceUuid_ = item->data(Qt::UserRole).toString();
+    detailStateInitialized_ = false;
+    updateCurrentDeviceUi();
+    devicesStack_->setCurrentIndex(1);
+}
+
+void MainWindow::showDeviceList()
+{
+    currentDeviceUuid_.clear();
+    currentDeviceConnected_ = false;
+    detailStateInitialized_ = false;
+    if (devicesStack_)
+        devicesStack_->setCurrentIndex(0);
+}
+
+void MainWindow::setDeviceResult(const QString &text)
+{
+    if (deviceResultLabel_)
+        deviceResultLabel_->setText(text);
+}
+
+void MainWindow::updateCurrentDeviceUi()
+{
+    if (!devicesStack_ || currentDeviceUuid_.isEmpty())
+        return;
+    const QJsonObject peer = deviceStatus(currentDeviceUuid_);
+    if (peer.isEmpty()) {
+        showDeviceList();
+        return;
+    }
+
+    const QString name = peer.value("name").toString();
+    const bool connected = isConnected(peer);
+    detailNameLabel_->setText(name.isEmpty() ? QStringLiteral("Device") : name);
+    detailStatusLabel_->setText(friendlyStatus(peer));
+    detailDotLabel_->setPixmap(statusDot(connected ? QColor(QStringLiteral("#22c55e"))
+                                                  : QColor(QStringLiteral("#8b9098")),
+                                        18));
+    detailDotLabel_->setToolTip(connected ? QStringLiteral("Connected")
+                                          : QStringLiteral("Disconnected"));
+
+    if (!detailStateInitialized_) {
+        detailStateInitialized_ = true;
+        setDeviceResult(connected
+                            ? QStringLiteral("Choose an action for this device.")
+                            : QStringLiteral("Connect to this device to enable actions "
+                                             "that need a connection."));
+    } else if (connected != currentDeviceConnected_) {
+        setDeviceResult(connected
+                            ? QStringLiteral("Connected. Choose an action.")
+                            : QStringLiteral("Disconnected. Connect to enable actions "
+                                             "that need a connection."));
+    }
+    currentDeviceConnected_ = connected;
+
+    const auto setAction = [](QToolButton *button, bool enabled, const QString &tip) {
+        button->setEnabled(enabled);
+        button->setToolTip(tip);
+    };
+    const QString connectTip =
+        connected ? QStringLiteral("Reconnect to this device")
+                  : QStringLiteral("Connect to this device");
+    const QString needsConnection =
+        QStringLiteral("Connect to this device first.");
+    setAction(connectActionButton_, true, connectTip);
+    setAction(fileActionButton_, connected,
+              connected ? QStringLiteral("Send a file to this device")
+                        : needsConnection);
+    setAction(clipboardActionButton_, connected,
+              connected ? QStringLiteral("Send text to this device")
+                        : needsConnection);
+    setAction(ringActionButton_, connected,
+              connected ? QStringLiteral("Make this phone ring") : needsConnection);
+    setAction(stopRingActionButton_, connected,
+              connected ? QStringLiteral("Stop the phone ringing") : needsConnection);
+    setAction(lockActionButton_, connected,
+              connected ? QStringLiteral("Lock this phone") : needsConnection);
+    setAction(pairActionButton_, connected,
+              connected ? QStringLiteral("Pair or re-pair this device")
+                        : QStringLiteral("Connect before pairing."));
+    setAction(forgetActionButton_, true, QStringLiteral("Forget this device"));
 }
 
 void MainWindow::refreshDevices()
@@ -287,9 +543,15 @@ void MainWindow::refreshDevices()
         const QJsonObject peer = value.toObject();
         auto *item = new QListWidgetItem(
             QStringLiteral("%1\n%2").arg(peer.value("name").toString(),
-                                         peer.value("status").toString()),
+                                         friendlyStatus(peer)),
             pairedList_);
         item->setData(Qt::UserRole, peer.value("uuid").toString());
+        item->setIcon(QIcon(statusDot(isConnected(peer)
+                                          ? QColor(QStringLiteral("#22c55e"))
+                                          : QColor(QStringLiteral("#8b9098")))));
+        item->setSizeHint(QSize(0, qMax(64, item->sizeHint().height() + 16)));
+        item->setToolTip(QStringLiteral("Open actions for %1")
+                             .arg(peer.value("name").toString()));
         if (peer.value("uuid").toString() == pairedSelection)
             pairedList_->setCurrentItem(item);
     }
@@ -301,8 +563,16 @@ void MainWindow::refreshDevices()
                      peer.value("source").toString()),
             discoveredList_);
         item->setData(Qt::UserRole, peer.value("uuid").toString());
+        item->setSizeHint(QSize(0, qMax(64, item->sizeHint().height() + 12)));
         if (peer.value("uuid").toString() == nearbySelection)
             discoveredList_->setCurrentItem(item);
+    }
+
+    if (!currentDeviceUuid_.isEmpty()) {
+        if (deviceStatus(currentDeviceUuid_).isEmpty())
+            showDeviceList();
+        else
+            updateCurrentDeviceUi();
     }
 }
 
@@ -414,11 +684,17 @@ void MainWindow::onEvent(const QString &name, const QJsonObject &data)
     }
 }
 
-void MainWindow::connectSelected()
+void MainWindow::connectCurrentDevice()
 {
-    const QString uuid = selectedUuid(pairedList_);
-    if (!uuid.isEmpty())
-        engine_->connectToPeer(uuid);
+    if (!engine_ || currentDeviceUuid_.isEmpty())
+        return;
+    const QString name = deviceStatus(currentDeviceUuid_).value("name").toString();
+    if (engine_->connectToPeer(currentDeviceUuid_))
+        setDeviceResult(QStringLiteral("Connecting to %1…")
+                            .arg(name.isEmpty() ? QStringLiteral("device") : name));
+    else
+        setDeviceResult(QStringLiteral("Could not start connecting to this device."));
+    updateCurrentDeviceUi();
 }
 
 void MainWindow::pairSelected()
@@ -437,72 +713,101 @@ void MainWindow::pairSelected()
         pendingPairUuid_.clear();
 }
 
-void MainWindow::forgetSelected()
+void MainWindow::pairCurrentDevice()
 {
-    const QString uuid = selectedUuid(pairedList_);
-    if (!uuid.isEmpty())
-        engine_->forgetPeer(uuid);
+    if (!engine_ || currentDeviceUuid_.isEmpty())
+        return;
+    if (engine_->peers().get(currentDeviceUuid_)) {
+        engine_->initiatePair(currentDeviceUuid_);
+        setDeviceResult(QStringLiteral("Pairing request sent."));
+        return;
+    }
+    pendingPairUuid_ = currentDeviceUuid_;
+    if (!engine_->connectToPeer(currentDeviceUuid_)) {
+        pendingPairUuid_.clear();
+        setDeviceResult(QStringLiteral("Could not start pairing."));
+    } else {
+        setDeviceResult(QStringLiteral("Connecting before pairing…"));
+    }
 }
 
-void MainWindow::sendClipboard()
+void MainWindow::forgetCurrentDevice()
 {
+    if (!engine_ || currentDeviceUuid_.isEmpty())
+        return;
+    const QString name = deviceStatus(currentDeviceUuid_).value("name").toString();
+    if (QMessageBox::question(
+            this, QStringLiteral("Forget device"),
+            QStringLiteral("Forget %1? You will need to pair it again.")
+                .arg(name.isEmpty() ? QStringLiteral("this device") : name),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No)
+        != QMessageBox::Yes) {
+        return;
+    }
+    engine_->forgetPeer(currentDeviceUuid_);
+    showDeviceList();
+    statusLabel_->setText(QStringLiteral("Device forgotten"));
+}
+
+void MainWindow::sendClipboardToCurrent()
+{
+    if (!engine_ || currentDeviceUuid_.isEmpty())
+        return;
     bool ok = false;
     const QString text = QInputDialog::getMultiLineText(
         this, QStringLiteral("Send clipboard"), QStringLiteral("Text"), {}, &ok);
-    if (ok && !text.isEmpty())
-        engine_->sendClipboard(text);
+    if (ok && !text.isEmpty()) {
+        if (engine_->sendClipboard(text, currentDeviceUuid_))
+            setDeviceResult(QStringLiteral("Clipboard sent."));
+        else
+            setDeviceResult(QStringLiteral("Could not send text to this device."));
+    }
 }
 
-void MainWindow::sendFile()
+void MainWindow::sendFileToCurrent()
 {
-    const QString uuid = selectedUuid(pairedList_);
-    if (uuid.isEmpty())
+    if (!engine_ || currentDeviceUuid_.isEmpty())
         return;
     const QString path = QFileDialog::getOpenFileName(this, QStringLiteral("Send file"));
-    if (!path.isEmpty() && !engine_->sendFile(uuid, path))
-        statusLabel_->setText(QStringLiteral("Cannot send file: peer not connected"));
+    if (path.isEmpty())
+        return;
+    if (engine_->sendFile(currentDeviceUuid_, path))
+        setDeviceResult(QStringLiteral("Sending %1…").arg(QFileInfo(path).fileName()));
+    else
+        setDeviceResult(QStringLiteral("Cannot send file: peer not connected."));
 }
 
-void MainWindow::ringSelected()
+void MainWindow::ringCurrentDevice()
 {
-    const QString uuid = selectedUuid(pairedList_);
-    if (uuid.isEmpty()) {
-        statusLabel_->setText(QStringLiteral("Select a paired phone first"));
+    if (!engine_ || currentDeviceUuid_.isEmpty())
         return;
-    }
-    if (engine_->ringPhone(uuid, ringDurationSpin_->value()))
-        statusLabel_->setText(QStringLiteral("Ring command sent"));
+    if (engine_->ringPhone(currentDeviceUuid_, ringDurationSpin_->value()))
+        setDeviceResult(QStringLiteral("Ring command sent."));
     else
-        statusLabel_->setText(
-            QStringLiteral("Cannot ring: phone offline or ring permission disabled"));
+        setDeviceResult(
+            QStringLiteral("Cannot ring: phone offline or ring permission disabled."));
 }
 
-void MainWindow::stopRingingSelected()
+void MainWindow::stopRingingCurrent()
 {
-    const QString uuid = selectedUuid(pairedList_);
-    if (uuid.isEmpty()) {
-        statusLabel_->setText(QStringLiteral("Select a paired phone first"));
+    if (!engine_ || currentDeviceUuid_.isEmpty())
         return;
-    }
-    if (engine_->stopRingingPhone(uuid))
-        statusLabel_->setText(QStringLiteral("Stop-ring command sent"));
+    if (engine_->stopRingingPhone(currentDeviceUuid_))
+        setDeviceResult(QStringLiteral("Stop-ring command sent."));
     else
-        statusLabel_->setText(
-            QStringLiteral("Cannot stop ringing: phone offline or ring permission disabled"));
+        setDeviceResult(QStringLiteral(
+            "Cannot stop ringing: phone offline or ring permission disabled."));
 }
 
-void MainWindow::lockSelected()
+void MainWindow::lockCurrentDevice()
 {
-    const QString uuid = selectedUuid(pairedList_);
-    if (uuid.isEmpty()) {
-        statusLabel_->setText(QStringLiteral("Select a paired phone first"));
+    if (!engine_ || currentDeviceUuid_.isEmpty())
         return;
-    }
-    if (engine_->lockPhone(uuid))
-        statusLabel_->setText(QStringLiteral("Lock command sent"));
+    if (engine_->lockPhone(currentDeviceUuid_))
+        setDeviceResult(QStringLiteral("Lock command sent."));
     else
-        statusLabel_->setText(
-            QStringLiteral("Cannot lock: phone offline or lock permission disabled"));
+        setDeviceResult(
+            QStringLiteral("Cannot lock: phone offline or lock permission disabled."));
 }
 
 void MainWindow::replySelected()
