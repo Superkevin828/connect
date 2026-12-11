@@ -1,11 +1,13 @@
 package com.linkdrop.app.ui
 
 import android.Manifest
+import android.app.Activity
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -26,6 +28,7 @@ class MainActivity : ComponentActivity() {
     private var isBound = false
     private var filePickRequested = false
     private var clipboardSendRequested = false
+    private var pendingMirrorUuid: String? = null
 
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
@@ -56,6 +59,25 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { }
 
+    private val mirrorPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) {
+        pendingMirrorUuid?.let(::launchMirrorProjection)
+    }
+
+    private val mirrorProjectionLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val uuid = pendingMirrorUuid
+        pendingMirrorUuid = null
+        if (uuid == null) return@registerForActivityResult
+        if (result.resultCode == Activity.RESULT_OK) {
+            boundService?.startMirror(uuid, result.resultCode, result.data)
+        } else {
+            toast("Screen capture permission denied")
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         handleIntent(intent)
@@ -66,6 +88,8 @@ class MainActivity : ComponentActivity() {
                     sharedUri = sharedUri,
                     onSharedHandled = { sharedUri = null },
                     onPickFile = { filePicker.launch(arrayOf("*/*")) },
+                    onStartMirror = ::requestMirror,
+                    onStopMirror = { boundService?.stopMirror() },
                     onRequestPermissions = ::requestRuntimePermissions,
                     onRestartService = ::restartService,
                 )
@@ -181,6 +205,38 @@ class MainActivity : ComponentActivity() {
             }
             sharedUri = uri
         }
+    }
+
+    private fun requestMirror(uuid: String) {
+        if (boundService?.isPeerConnected(uuid) != true) {
+            toast("Connect the devices first")
+            return
+        }
+        pendingMirrorUuid = uuid
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            mirrorPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        } else {
+            launchMirrorProjection(uuid)
+        }
+    }
+
+    private fun launchMirrorProjection(uuid: String) {
+        pendingMirrorUuid = uuid
+        val note = if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P) {
+            "Tap Start now to share your screen. Android 9 and earlier share video only; secure screens may appear black."
+        } else {
+            "Tap Start now to share your screen. Secure screens may appear black."
+        }
+        android.widget.Toast.makeText(this, note, android.widget.Toast.LENGTH_LONG).show()
+        val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        mirrorProjectionLauncher.launch(manager.createScreenCaptureIntent())
+    }
+
+    private fun toast(message: String) {
+        android.widget.Toast.makeText(this, message, android.widget.Toast.LENGTH_SHORT).show()
     }
 
     private fun requestRuntimePermissions() {

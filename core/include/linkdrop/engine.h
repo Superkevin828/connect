@@ -26,6 +26,7 @@ namespace linkdrop {
 class AvahiDiscovery;
 class Channel;
 class FileTransferManager;
+class MirrorReceiver;
 class PeerSession;
 class UdpDiscovery;
 
@@ -91,6 +92,13 @@ public:
     bool findPc(const QString &uuid);
 
     bool sendFile(const QString &uuid, const QString &path);
+
+    bool acceptMirror(const QString &uuid, bool remember = false);
+    bool rejectMirror(const QString &uuid, const QString &reason = {});
+    bool stopMirror(const QString &uuid, const QString &reason = {});
+    bool requestMirrorKeyframe(const QString &uuid);
+    MirrorReceiver *mirrorReceiver() const { return mirror_; }
+
     bool updateSetting(const QString &key, const QJsonValue &value);
 
     PeerSession *anySession(const QString &uuid) const;
@@ -100,6 +108,8 @@ public:
 
 signals:
     void eventOccurred(const QString &name, const QJsonObject &data);
+    void mirrorControlReceived(const QString &peerUuid, const QString &type,
+                               const QJsonObject &header, const QByteArray &payload);
 
 private:
     struct PendingPair {
@@ -172,6 +182,7 @@ private:
     UdpDiscovery *udp_ = nullptr;
     AvahiDiscovery *mdns_ = nullptr;
     FileTransferManager *files_ = nullptr;
+    MirrorReceiver *mirror_ = nullptr;
 
     QTimer beaconTimer_;
     QTimer networkTimer_;

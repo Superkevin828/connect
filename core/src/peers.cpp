@@ -18,6 +18,7 @@ QJsonObject defaultPermissions()
     o.insert("files", true);
     o.insert("ring", true);
     o.insert("lock", true);
+    o.insert("mirror", false);
     return o;
 }
 

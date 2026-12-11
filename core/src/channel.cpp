@@ -52,6 +52,7 @@ SocketChannel *SocketChannel::adopt(QSslSocket *socket, QObject *parent)
 
 void SocketChannel::attach()
 {
+    socket_->setSocketOption(QAbstractSocket::LowDelayOption, 1);
     connect(socket_, &QSslSocket::encrypted, this, [this] {
         if (readyEmitted_)
             return;

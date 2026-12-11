@@ -24,6 +24,10 @@ simulator, plus Kotlin/Jetpack Compose for Android. The protocol is documented i
 - Resumable SHA-256-verified file transfer over TCP.
 - Ring, stop-ring, phone lock, PC lock, and PC find commands gated by per-peer permissions;
   each paired phone has its own action page in the Devices tab.
+- Phone-to-PC screen mirroring with H.264 video, AAC audio, A/V sync, a resizable viewer,
+  and an optional debug overlay for FPS, bitrate, latency, and drops. Mirroring uses the
+  existing secure session and requires an explicit PC consent prompt unless the paired
+  phone is set to always allow.
 - Closing the window keeps LinkDrop running in the system tray; reopen it from the tray
   icon, or use the tray menu to quit. Disable this with the Settings → Background option.
 
@@ -31,16 +35,19 @@ simulator, plus Kotlin/Jetpack Compose for Android. The protocol is documented i
 
 - A Debian-based Linux distribution (tested development target: Debian/Cutefish).
 - C++17 compiler, CMake 3.21+, pkg-config, OpenSSL development files.
-- Qt 6.4+ development packages for Core, Network, Gui, Widgets, DBus, and Test.
+- Qt 6.4+ development packages for Core, Network, Gui, Widgets, DBus, Multimedia, and Test.
 - Avahi client development files and a running Avahi daemon.
+- FFmpeg development libraries: `libavcodec`, `libavutil`, `libswresample`, and
+  `libswscale` (for mirror decoding).
 
 Install dependencies on Debian/Ubuntu:
 
 ```sh
 sudo apt-get update
 sudo apt-get install -y build-essential cmake ninja-build pkg-config \
-  qt6-base-dev qt6-base-dev-tools \
-  libavahi-client-dev libavahi-common-dev avahi-daemon libssl-dev
+  qt6-base-dev qt6-base-dev-tools qt6-multimedia-dev \
+  libavahi-client-dev libavahi-common-dev avahi-daemon libssl-dev \
+  libavcodec-dev libavutil-dev libswresample-dev libswscale-dev
 ```
 
 ## Build and test
@@ -84,7 +91,10 @@ It prints JSON events and accepts commands such as `list`, `connect <uuid>`,
 `pair <uuid>`, `confirm <uuid> yes`, `clip <text>`, `notify <title> <text>`,
 `sms <sender> <text>`, `file <uuid> <path>`, `reply <msg-id> <text>`,
 `dismiss <msg-id>`, `ring <uuid>`, `stop-ring <uuid>`, `lock <uuid>`, `messages`,
-and `quit`.
+`mirror-start <uuid>`, `mirror-stop`, and `quit`. Mirror commands exercise the control
+flow with synthetic media payloads; use the Android app for real capture.
+The PC asks before accepting each mirror session unless that phone was explicitly
+remembered; stop mirroring from the viewer or that phone's action page.
 
 Useful options: `--config <path>`, `--port 0`, `--discovery-port 0`,
 `--auto-confirm`, `--no-udp`, `--no-mdns`, and `--no-bt`.
@@ -109,7 +119,12 @@ when you tap Send clip in the app or in the foreground notification; automatic c
 watching and foreground resync are disabled. Received PC clipboard items are still
 applied when Receive clipboard is enabled. Android 10+ blocks background clipboard
 reads, so the notification action briefly opens LinkDrop to read the clipboard. The
-foreground service notification provides Send clip, Lock, Send files, and Stop actions.
+foreground service notification provides Send clip, Lock, Send files, and Stop actions;
+while mirroring it instead shows STOP MIRROR. Starting a mirror session requires
+approving Android's system screen-capture prompt. On Android 10+ the mirror feature
+captures the screen and internal playback audio with MediaProjection,
+AudioPlaybackCapture, MediaCodec, and a media-projection foreground service. Android 9
+and below mirror video only. DRM/`FLAG_SECURE` content stays black.
 Android SDK installation and Android builds are intentionally out of scope for this
 environment. See [`docs/ANDROID_PLAN.md`](docs/ANDROID_PLAN.md) for API mappings and
 testing plans.

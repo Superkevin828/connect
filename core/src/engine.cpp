@@ -7,6 +7,7 @@
 #include "linkdrop/crypto.h"
 #include "linkdrop/file_transfer.h"
 #include "linkdrop/framing.h"
+#include "linkdrop/mirror/mirror_receiver.h"
 #include "linkdrop/netinfo.h"
 #include "linkdrop/peer_session.h"
 #include "linkdrop/udp_discovery.h"
@@ -188,6 +189,13 @@ bool Engine::start(QString *error)
         this);
     files_->setTcpSessionLookup([this](const QString &uuid) { return tcpSession(uuid); });
 
+    mirror_ = new MirrorReceiver(this);
+    mirror_->setSendCallback([this](const QString &uuid, const QJsonObject &header,
+                                    const QByteArray &payload) {
+        PeerSession *session = anySession(uuid);
+        return session && session->trusted() && session->send(header, payload);
+    });
+
     const quint16 discoveryPort = static_cast<quint16>(
         qBound(0, settings_.integer("discovery_port", kDiscoveryPort), 65535));
     const bool udpEnabled =
@@ -242,6 +250,8 @@ void Engine::stop()
     running_ = false;
     stopTimers();
     ringer_.stop();
+    if (mirror_)
+        mirror_->shutdown();
 
     const auto sessionMaps = sessions_;
     sessions_.clear();
@@ -487,6 +497,8 @@ void Engine::removeSession(PeerSession *session)
         perTransport.remove(session->transport());
     if (perTransport.isEmpty())
         sessions_.erase(it);
+    if (!anySession(session->uuid()) && mirror_)
+        mirror_->peerDisconnected(session->uuid());
     emitEvent(QStringLiteral("disconnected"),
               {{"uuid", session->uuid()},
                {"name", session->name()},
@@ -1113,6 +1125,14 @@ void Engine::onFrame(PeerSession *session, const QJsonObject &header,
         dismissMessage(header.value("msg_id").toString());
         return;
     }
+    if (type.startsWith(QStringLiteral("mirror_"))) {
+        if (!mirror_)
+            return;
+        mirror_->handleMessage(session->uuid(), session->name(), type, header,
+                               payload, peer->allows("mirror"));
+        emit mirrorControlReceived(session->uuid(), type, header, payload);
+        return;
+    }
     if (type.startsWith(QStringLiteral("file_"))) {
         if (!peer->allows("files")) {
             permissionDenied(session, type);
@@ -1478,6 +1498,28 @@ void Engine::onFileMessage(PeerSession *session, const QString &type,
 {
     if (files_)
         files_->handleMessage(session, type, header, payload);
+}
+
+bool Engine::acceptMirror(const QString &uuid, bool remember)
+{
+    if (remember)
+        setPermission(uuid, QStringLiteral("mirror"), true);
+    return mirror_ && mirror_->accept(uuid);
+}
+
+bool Engine::rejectMirror(const QString &uuid, const QString &reason)
+{
+    return mirror_ && mirror_->reject(uuid, reason);
+}
+
+bool Engine::stopMirror(const QString &uuid, const QString &reason)
+{
+    return mirror_ && mirror_->stop(uuid, reason);
+}
+
+bool Engine::requestMirrorKeyframe(const QString &uuid)
+{
+    return mirror_ && mirror_->requestKeyframe(uuid);
 }
 
 bool Engine::sendFile(const QString &uuid, const QString &path)

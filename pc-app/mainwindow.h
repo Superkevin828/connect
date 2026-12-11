@@ -16,6 +16,8 @@ class QSystemTrayIcon;
 class QTimer;
 class QToolButton;
 
+class MirrorViewer;
+
 namespace linkdrop {
 class Engine;
 }
@@ -42,6 +44,7 @@ private slots:
     void sendFileToCurrent();
     void ringCurrentDevice();
     void stopRingingCurrent();
+    void stopMirrorCurrent();
     void lockCurrentDevice();
     void pairSelected();
     void replySelected();
@@ -83,8 +86,10 @@ private:
     QToolButton *fileActionButton_ = nullptr;
     QToolButton *ringActionButton_ = nullptr;
     QToolButton *stopRingActionButton_ = nullptr;
+    QToolButton *stopMirrorActionButton_ = nullptr;
     QToolButton *lockActionButton_ = nullptr;
     QSystemTrayIcon *trayIcon_ = nullptr;
+    MirrorViewer *mirrorViewer_ = nullptr;
     QTimer *refreshTimer_ = nullptr;
     QString currentDeviceUuid_;
     bool currentDeviceConnected_ = false;

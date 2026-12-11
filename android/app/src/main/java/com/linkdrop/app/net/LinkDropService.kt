@@ -1,5 +1,6 @@
 package com.linkdrop.app.net
 
+import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -10,6 +11,9 @@ import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Binder
@@ -17,6 +21,7 @@ import android.os.Build
 import android.os.IBinder
 import android.provider.OpenableColumns
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import com.linkdrop.app.R
 import com.linkdrop.app.features.DeviceAdminReceiver
 import com.linkdrop.app.features.NotificationRelay
@@ -29,12 +34,15 @@ import com.linkdrop.app.identity.PeerRecord
 import com.linkdrop.app.identity.PeerStore
 import com.linkdrop.app.identity.SettingsStore
 import com.linkdrop.app.identity.verify
+import com.linkdrop.app.mirror.MirrorConfig
+import com.linkdrop.app.mirror.MirrorSender
 import com.linkdrop.app.ui.MainActivity
 import com.linkdrop.app.util.AppState
 import com.linkdrop.app.util.DiscoveredDevice
 import com.linkdrop.app.util.EventBus
 import com.linkdrop.app.util.LdJson
 import com.linkdrop.app.util.MessageItem
+import com.linkdrop.app.util.MirrorStatus
 import com.linkdrop.app.util.PairingPrompt
 import com.linkdrop.app.util.Protocol
 import com.linkdrop.app.util.RelayEvent
@@ -55,9 +63,11 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import java.util.Collections
+import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -84,8 +94,15 @@ class LinkDropService : Service() {
     @Volatile private var files: FileTransferManager? = null
     @Volatile private var clipboardManager: ClipboardManager? = null
     @Volatile private var running = false
+    @Volatile private var destroying = false
     @Volatile private var lastLocalClipboardHash = ""
     @Volatile private var lastAppliedRemoteHash = ""
+    @Volatile private var mirrorSender: MirrorSender? = null
+    @Volatile private var pendingMirror: PendingMirror? = null
+    @Volatile private var mirrorPeer: String? = null
+    @Volatile private var mirrorProtocolId: String? = null
+    @Volatile private var mirrorLinkSessionId: String? = null
+    private val mirrorLock = Any()
 
     override fun onCreate() {
         super.onCreate()
@@ -93,18 +110,31 @@ class LinkDropService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) {
-            stopSelf()
-            return START_NOT_STICKY
+        when (intent?.action) {
+            ACTION_STOP -> {
+                stopMirror("service_stop")
+                stopSelf()
+                return START_NOT_STICKY
+            }
+            ACTION_LOCK -> {
+                lockConnectedPeers()
+                return START_STICKY
+            }
+            ACTION_STOP_MIRROR -> {
+                stopMirror("user_stop")
+                return START_STICKY
+            }
+            ACTION_START_MIRROR -> {
+                startForegroundWithTypes("Screen is being shared", true)
+                startMirrorFromIntent(intent)
+                return START_STICKY
+            }
         }
-        if (intent?.action == ACTION_LOCK) {
-            lockConnectedPeers()
-            return START_STICKY
-        }
-        startForeground(NOTIFICATION_ID, foregroundNotification("Starting…"))
+        startForegroundWithTypes("Starting…", false)
         if (initialized.compareAndSet(false, true)) {
             scope.launch { startEverything() }
         }
+        updateForeground()
         return START_STICKY
     }
 
@@ -247,6 +277,9 @@ class LinkDropService : Service() {
         pendingPairs.values.firstOrNull { it.sessionId == session.id }?.let {
             pendingPairs.remove(it.uuid)
             AppState.setPairing(null)
+        }
+        if (mirrorLinkSessionId == session.id || pendingMirror?.session?.id == session.id) {
+            stopMirror("connection_lost", false)
         }
         refreshSessions()
         refreshDiscovered()
@@ -611,12 +644,18 @@ class LinkDropService : Service() {
                 AppState.removeMessage(id)
             }
             else -> {
-                if (type.startsWith("file_")) {
-                    if (!peer.permissions.files) {
-                        permissionDenied(session, type)
-                        return
+                when {
+                    type == "mirror_offer" -> session.sendAsync(
+                        LdJson.header("mirror_reject") { put("reason", "not_supported") },
+                    )
+                    type.startsWith("mirror_") -> handleMirrorMessage(session, type, header)
+                    type.startsWith("file_") -> {
+                        if (!peer.permissions.files) {
+                            permissionDenied(session, type)
+                            return
+                        }
+                        files?.handleMessage(session, type, header, frame.payload)
                     }
-                    files?.handleMessage(session, type, header, frame.payload)
                 }
             }
         }
@@ -962,6 +1001,8 @@ class LinkDropService : Service() {
             .firstOrNull()
     }
 
+    fun isPeerConnected(uuid: String): Boolean = bestSession(uuid) != null
+
     private fun hasTrustedSession(uuid: String): Boolean = bestSession(uuid) != null
 
     private fun closeSessions(uuid: String) {
@@ -982,6 +1023,312 @@ class LinkDropService : Service() {
 
     fun setPermission(uuid: String, feature: String, allowed: Boolean) {
         scope.launch { peers?.setPermission(uuid, feature, allowed) }
+    }
+
+    private fun startMirrorFromIntent(intent: Intent) {
+        val uuid = intent.getStringExtra(EXTRA_MIRROR_UUID).orEmpty()
+        val resultCode = intent.getIntExtra(
+            EXTRA_MIRROR_RESULT_CODE,
+            android.app.Activity.RESULT_CANCELED,
+        )
+        val data = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(EXTRA_MIRROR_DATA, Intent::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(EXTRA_MIRROR_DATA) as? Intent
+        }
+        startMirror(uuid, resultCode, data)
+    }
+
+    fun startMirror(uuid: String, resultCode: Int, data: Intent?) {
+        val session = bestSession(uuid)
+        if (session == null) {
+            AppState.announce(UiEvent.Toast("Connect the devices first"))
+            return
+        }
+        if (resultCode != android.app.Activity.RESULT_OK || data == null) {
+            AppState.announce(UiEvent.Toast("Screen capture permission missing"))
+            return
+        }
+        synchronized(mirrorLock) {
+            if (mirrorSender != null || pendingMirror != null) {
+                AppState.announce(UiEvent.Toast("Mirroring is already active"))
+                return
+            }
+        }
+        startForegroundWithTypes("Screen is being shared", true)
+        val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        val projection = runCatching { manager.getMediaProjection(resultCode, data) }.getOrNull()
+        if (projection == null) {
+            AppState.announce(UiEvent.Toast("Cannot start screen capture"))
+            updateForeground()
+            return
+        }
+        val includeAudio = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        val config = MirrorSender.config(this, includeAudio)
+        val protocolId = "mirror-${UUID.randomUUID()}"
+        val pending = PendingMirror(
+            uuid = uuid,
+            name = session.peer.name,
+            protocolId = protocolId,
+            session = session,
+            projection = projection,
+            config = config,
+        )
+        val alreadyPending = synchronized(mirrorLock) {
+            if (mirrorSender != null || pendingMirror != null) {
+                true
+            } else {
+                pendingMirror = pending
+                false
+            }
+        }
+        if (alreadyPending) {
+            runCatching { projection.stop() }
+            AppState.announce(UiEvent.Toast("Mirroring is already active"))
+            return
+        }
+        AppState.setMirror(MirrorStatus(uuid, session.peer.name, false))
+        updateForeground()
+        scope.launch {
+            val sent = runCatching { session.send(mirrorOffer(pending)) }.isSuccess
+            if (!sent) {
+                val stillPending = synchronized(mirrorLock) {
+                    if (pendingMirror === pending) {
+                        pendingMirror = null
+                        true
+                    } else {
+                        false
+                    }
+                }
+                if (stillPending) {
+                    runCatching { projection.stop() }
+                    AppState.setMirror(null)
+                    AppState.announce(UiEvent.Toast("Peer is offline"))
+                    updateForeground()
+                }
+            }
+        }
+        scope.launch {
+            delay(30_000)
+            val expired = synchronized(mirrorLock) {
+                if (pendingMirror === pending) {
+                    pendingMirror = null
+                    true
+                } else {
+                    false
+                }
+            }
+            if (expired) {
+                if (session.isOpen) sendMirrorStop(session, protocolId, "timeout")
+                runCatching { projection.stop() }
+                AppState.setMirror(null)
+                AppState.announce(UiEvent.Toast("Mirror request timed out"))
+                updateForeground()
+            }
+        }
+    }
+
+    fun stopMirror(reason: String = "user_stop", sendStop: Boolean = true) {
+        var sender: MirrorSender? = null
+        var pending: PendingMirror? = null
+        var protocolId: String? = null
+        var linkId: String? = null
+        var peerUuid: String? = null
+        synchronized(mirrorLock) {
+            sender = mirrorSender
+            pending = pendingMirror
+            protocolId = mirrorProtocolId ?: pending?.protocolId
+            linkId = mirrorLinkSessionId ?: pending?.session?.id
+            peerUuid = mirrorPeer ?: pending?.uuid
+            mirrorSender = null
+            pendingMirror = null
+            mirrorPeer = null
+            mirrorProtocolId = null
+            mirrorLinkSessionId = null
+        }
+        val session = linkId?.let { sessions[it] } ?: peerUuid?.let { bestSession(it) }
+        val stopProtocolId = protocolId
+        val stopSession = session
+        if (sendStop && stopProtocolId != null && stopSession != null && stopSession.isOpen) {
+            sendMirrorStop(stopSession, stopProtocolId, reason)
+        }
+        sender?.stop(reason)
+        pending?.let { runCatching { it.projection.stop() } }
+        AppState.setMirror(null)
+        if (!destroying) updateForeground()
+    }
+
+    private fun mirrorOffer(pending: PendingMirror): JsonObject =
+        LdJson.header("mirror_offer") {
+            put("session_id", pending.protocolId)
+            put(
+                "video",
+                buildJsonObject {
+                    put("codec", "h264")
+                    put("width", pending.config.width)
+                    put("height", pending.config.height)
+                    put("fps", 30)
+                    put("bitrate", pending.config.bitrate)
+                },
+            )
+            if (pending.config.audio) {
+                put(
+                    "audio",
+                    buildJsonObject {
+                        put("codec", "aac")
+                        put("sample_rate", 48_000)
+                        put("channels", 2)
+                        put("bitrate", 128_000)
+                    },
+                )
+            }
+        }
+
+    private fun handleMirrorMessage(session: LinkSession, type: String, header: JsonObject) {
+        val protocolId = header.str("session_id")
+        when (type) {
+            "mirror_accept" -> {
+                val pending = synchronized(mirrorLock) {
+                    val current = pendingMirror
+                    if (current != null &&
+                        current.uuid == session.peer.uuid &&
+                        current.protocolId == protocolId &&
+                        current.session.id == session.id
+                    ) {
+                        pendingMirror = null
+                        current
+                    } else {
+                        null
+                    }
+                } ?: return
+                val sender = MirrorSender(
+                    this,
+                    session,
+                    pending.protocolId,
+                    pending.projection,
+                    pending.config,
+                    onStopped = { reason ->
+                        handleMirrorStopped(
+                            pending.uuid,
+                            pending.protocolId,
+                            pending.session.id,
+                            reason,
+                        )
+                    },
+                    onError = { message ->
+                        AppState.announce(UiEvent.Toast("Mirroring error: $message"))
+                        stopMirror("sender_error")
+                    },
+                )
+                synchronized(mirrorLock) {
+                    mirrorSender = sender
+                    mirrorPeer = pending.uuid
+                    mirrorProtocolId = pending.protocolId
+                    mirrorLinkSessionId = pending.session.id
+                }
+                AppState.setMirror(MirrorStatus(pending.uuid, pending.name, true))
+                sender.start()
+                sender.requestKeyframe()
+                updateForeground()
+            }
+            "mirror_reject" -> {
+                val pending = synchronized(mirrorLock) {
+                    val current = pendingMirror
+                    if (current != null &&
+                        current.uuid == session.peer.uuid &&
+                        current.protocolId == protocolId
+                    ) {
+                        pendingMirror = null
+                        current
+                    } else {
+                        null
+                    }
+                } ?: return
+                runCatching { pending.projection.stop() }
+                AppState.setMirror(null)
+                AppState.announce(
+                    UiEvent.Toast(
+                        "Mirror %s".format(
+                            header.str("reason").ifBlank { "rejected" }.replace('_', ' '),
+                        ),
+                    ),
+                )
+                updateForeground()
+            }
+            "mirror_stop" -> {
+                val matches = synchronized(mirrorLock) {
+                    (mirrorPeer == session.peer.uuid && mirrorProtocolId == protocolId) ||
+                        (pendingMirror?.uuid == session.peer.uuid &&
+                            pendingMirror?.protocolId == protocolId)
+                }
+                if (matches) stopMirror("peer_stop", false)
+            }
+            "mirror_keyframe" -> {
+                val sender = synchronized(mirrorLock) {
+                    if (mirrorPeer == session.peer.uuid &&
+                        mirrorProtocolId == protocolId &&
+                        mirrorLinkSessionId == session.id
+                    ) {
+                        mirrorSender
+                    } else {
+                        null
+                    }
+                }
+                sender?.requestKeyframe()
+            }
+        }
+    }
+
+    private fun handleMirrorStopped(
+        uuid: String,
+        protocolId: String,
+        linkId: String,
+        reason: String,
+    ) {
+        val wasActive = synchronized(mirrorLock) {
+            if (mirrorPeer != uuid ||
+                mirrorProtocolId != protocolId ||
+                mirrorLinkSessionId != linkId
+            ) {
+                false
+            } else {
+                mirrorSender = null
+                mirrorPeer = null
+                mirrorProtocolId = null
+                mirrorLinkSessionId = null
+                true
+            }
+        }
+        if (!wasActive) return
+        AppState.setMirror(null)
+        updateForeground()
+        if (reason in setOf(
+                "user_stop",
+                "peer_stop",
+                "connection_lost",
+                "service_stop",
+                "service_stopped",
+                "sender_error",
+            )
+        ) {
+            return
+        }
+        sessions[linkId]?.let { session ->
+            if (session.isOpen) sendMirrorStop(session, protocolId, reason)
+        }
+        AppState.announce(UiEvent.Toast("Mirroring stopped: ${reason.replace('_', ' ')}"))
+    }
+
+    private fun sendMirrorStop(session: LinkSession, protocolId: String, reason: String) {
+        session.sendAsync(
+            LdJson.header("mirror_stop") {
+                put("session_id", protocolId)
+                put("reason", reason)
+            },
+        )
     }
 
     fun sendFile(uuid: String, uri: Uri) {
@@ -1204,7 +1551,10 @@ class LinkDropService : Service() {
         }
     }
 
-    private fun foregroundNotification(text: String): android.app.Notification {
+    private fun foregroundNotification(
+        text: String,
+        mirroring: Boolean = false,
+    ): android.app.Notification {
         val openIntent = packageManager.getLaunchIntentForPackage(packageName)
         val content = PendingIntent.getActivity(
             this,
@@ -1240,33 +1590,63 @@ class LinkDropService : Service() {
             Intent(this, LinkDropService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        return NotificationCompat.Builder(this, CHANNEL_SERVICE)
+        val stopMirror = PendingIntent.getService(
+            this,
+            5,
+            Intent(this, LinkDropService::class.java).setAction(ACTION_STOP_MIRROR),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val builder = NotificationCompat.Builder(this, CHANNEL_SERVICE)
             .setSmallIcon(R.drawable.ic_linkdrop)
             .setContentTitle("LinkDrop")
             .setContentText(text)
             .setContentIntent(content)
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
-            .addAction(0, "Send clip", sendClip)
-            .addAction(0, "Lock", lock)
-            .addAction(0, "Send files", sendFiles)
-            .addAction(0, "Stop", stop)
-            .build()
+        if (mirroring) {
+            builder.addAction(0, "STOP MIRROR", stopMirror)
+        } else {
+            builder
+                .addAction(0, "Send clip", sendClip)
+                .addAction(0, "Lock", lock)
+                .addAction(0, "Send files", sendFiles)
+                .addAction(0, "Stop", stop)
+        }
+        return builder.build()
+    }
+
+    private fun startForegroundWithTypes(text: String, mirroring: Boolean) {
+        val notification = foregroundNotification(text, mirroring)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val types = if (mirroring) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            } else {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+            }
+            startForeground(NOTIFICATION_ID, notification, types)
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
     }
 
     private fun updateForeground() {
-        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val text = if (running) {
+        if (destroying) return
+        val mirroring = mirrorSender != null || pendingMirror != null
+        val text = if (mirroring) {
+            "Screen is being shared"
+        } else if (running) {
             val count = sessions.values.count { it.trusted }
             if (count > 0) "$count trusted connection${if (count == 1) "" else "s"}" else "Discovering peers"
         } else {
             "Stopped"
         }
-        manager.notify(NOTIFICATION_ID, foregroundNotification(text))
+        startForegroundWithTypes(text, mirroring)
     }
 
     override fun onDestroy() {
+        destroying = true
         running = false
+        stopMirror("service_stopped", false)
         discovery?.stop()
         tcp?.close()
         sessions.values.toList().forEach { it.close("service stopped") }
@@ -1299,6 +1679,15 @@ class LinkDropService : Service() {
     private fun JsonObject.optionalBoolean(key: String): Boolean? =
         (this[key] as? JsonPrimitive)?.booleanOrNull
 
+    private data class PendingMirror(
+        val uuid: String,
+        val name: String,
+        val protocolId: String,
+        val session: LinkSession,
+        val projection: MediaProjection,
+        val config: MirrorConfig,
+    )
+
     private class PendingPair(
         val uuid: String,
         val sessionId: String,
@@ -1326,6 +1715,11 @@ class LinkDropService : Service() {
         const val ACTION_LOCK = "com.linkdrop.app.action.LOCK_PEERS"
         const val ACTION_SEND_FILES = "com.linkdrop.app.action.SEND_FILES"
         const val ACTION_SEND_CLIP = "com.linkdrop.app.action.SEND_CLIP"
+        const val ACTION_START_MIRROR = "com.linkdrop.app.action.START_MIRROR"
+        const val ACTION_STOP_MIRROR = "com.linkdrop.app.action.STOP_MIRROR"
+        const val EXTRA_MIRROR_UUID = "mirror_uuid"
+        const val EXTRA_MIRROR_RESULT_CODE = "mirror_result_code"
+        const val EXTRA_MIRROR_DATA = "mirror_data"
         private const val CHANNEL_SERVICE = "service"
         private const val NOTIFICATION_ID = 41
     }

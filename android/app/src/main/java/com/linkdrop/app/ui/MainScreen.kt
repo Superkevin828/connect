@@ -80,6 +80,7 @@ import com.linkdrop.app.net.LinkDropService
 import com.linkdrop.app.util.AppState
 import com.linkdrop.app.util.DiscoveredDevice
 import com.linkdrop.app.util.MessageItem
+import com.linkdrop.app.util.MirrorStatus
 import com.linkdrop.app.util.SessionStatus
 import com.linkdrop.app.util.TransferItem
 import java.io.File
@@ -100,6 +101,8 @@ fun MainScreen(
     sharedUri: Uri?,
     onSharedHandled: () -> Unit,
     onPickFile: () -> Unit,
+    onStartMirror: (String) -> Unit,
+    onStopMirror: () -> Unit,
     onRequestPermissions: () -> Unit,
     onRestartService: () -> Unit,
 ) {
@@ -112,6 +115,7 @@ fun MainScreen(
     val pairing by AppState.pairing.collectAsState()
     val messages by AppState.messages.collectAsState()
     val transfers by AppState.transfers.collectAsState()
+    val mirror by AppState.mirror.collectAsState()
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var replyTarget by remember { mutableStateOf<MessageItem?>(null) }
 
@@ -196,6 +200,9 @@ fun MainScreen(
                     service = service,
                     running = running,
                     status = status,
+                    mirror = mirror,
+                    onStartMirror = onStartMirror,
+                    onStopMirror = onStopMirror,
                 )
                 Tab.Messages -> MessagesScreen(
                     messages = messages,
@@ -341,6 +348,9 @@ private fun DevicesScreen(
     service: LinkDropService?,
     running: Boolean,
     status: String,
+    mirror: MirrorStatus?,
+    onStartMirror: (String) -> Unit,
+    onStopMirror: () -> Unit,
 ) {
     val sessionsByUuid = sessions.associateBy { it.uuid }
     val unpaired = discovered.filter { device -> peers.none { it.uuid == device.uuid } }
@@ -408,6 +418,9 @@ private fun DevicesScreen(
                     peer = peer,
                     session = sessionsByUuid[peer.uuid],
                     service = service,
+                    mirror = mirror,
+                    onStartMirror = onStartMirror,
+                    onStopMirror = onStopMirror,
                 )
             }
         }
@@ -449,6 +462,9 @@ private fun PairedPeerCard(
     peer: PeerRecord,
     session: SessionStatus?,
     service: LinkDropService?,
+    mirror: MirrorStatus?,
+    onStartMirror: (String) -> Unit,
+    onStopMirror: () -> Unit,
 ) {
     Card {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
@@ -511,6 +527,15 @@ private fun PairedPeerCard(
                         Spacer(Modifier.width(4.dp))
                         Text("Connect")
                     }
+                }
+                val mirroring = mirror?.uuid == peer.uuid
+                TextButton(
+                    onClick = {
+                        if (mirroring) onStopMirror() else onStartMirror(peer.uuid)
+                    },
+                    enabled = mirroring || mirror == null,
+                ) {
+                    Text(if (mirroring) "STOP MIRROR" else "Mirror phone screen")
                 }
                 TextButton(onClick = { service?.ringPeer(peer.uuid) }) {
                     Icon(Icons.Default.Phone, contentDescription = null)

@@ -68,6 +68,7 @@ class PeerStore(context: Context) {
                 "files" -> existing.permissions.copy(files = allowed)
                 "ring" -> existing.permissions.copy(ring = allowed)
                 "lock" -> existing.permissions.copy(lock = allowed)
+                "mirror" -> existing.permissions.copy(mirror = allowed)
                 else -> existing.permissions
             }
             peers[uuid] = existing.copy(permissions = permissions)

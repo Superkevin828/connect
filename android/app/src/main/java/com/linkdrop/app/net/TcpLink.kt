@@ -38,6 +38,7 @@ class TcpLink(
                 }
                 scope.launch(Dispatchers.IO) {
                     try {
+                        accepted.tcpNoDelay = true
                         accepted.soTimeout = Protocol.HANDSHAKE_TIMEOUT_MS.toInt()
                         accepted.startHandshake()
                         accepted.soTimeout = 0
@@ -54,6 +55,7 @@ class TcpLink(
     fun connect(host: String, port: Int, transport: String = "wifi"): LinkTransport {
         val socket = identity.sslContext.socketFactory.createSocket() as SSLSocket
         try {
+            socket.tcpNoDelay = true
             socket.soTimeout = Protocol.HANDSHAKE_TIMEOUT_MS.toInt()
             socket.connect(InetSocketAddress(host, port), Protocol.HANDSHAKE_TIMEOUT_MS.toInt())
             socket.startHandshake()

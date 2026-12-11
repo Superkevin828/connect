@@ -1,12 +1,17 @@
+#include "linkdrop/constants.h"
 #include "linkdrop/engine.h"
+#include "linkdrop/peer_session.h"
 
 #include <QCommandLineOption>
 #include <QCommandLineParser>
 #include <QCoreApplication>
 #include <QDir>
+#include <QElapsedTimer>
+#include <QUuid>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QSocketNotifier>
+#include <QTimer>
 #include <QTextStream>
 
 #include <iostream>
@@ -91,6 +96,90 @@ int main(int argc, char *argv[])
                          printJson(QStringLiteral("[event] ") + name, data);
                      });
 
+    QString mirrorPeer;
+    QString mirrorSessionId;
+    bool mirrorOffered = false;
+    bool mirrorActive = false;
+    bool mirrorNeedKeyframe = true;
+    qint64 mirrorFrames = 0;
+    qint64 mirrorLastVideo = -1;
+    QElapsedTimer mirrorClock;
+    QTimer mirrorTimer;
+    mirrorTimer.setInterval(20);
+    auto resetMirror = [&] {
+        mirrorTimer.stop();
+        mirrorPeer.clear();
+        mirrorSessionId.clear();
+        mirrorOffered = false;
+        mirrorActive = false;
+        mirrorNeedKeyframe = true;
+        mirrorFrames = 0;
+        mirrorLastVideo = -1;
+    };
+    QObject::connect(&mirrorTimer, &QTimer::timeout, [&] {
+        if (!mirrorActive)
+            return;
+        PeerSession *session = engine.anySession(mirrorPeer);
+        if (!session || !session->trusted()) {
+            resetMirror();
+            return;
+        }
+        const qint64 pts = mirrorClock.elapsed();
+        if (pts - mirrorLastVideo >= 33) {
+            const bool keyframe = mirrorNeedKeyframe || mirrorFrames % 60 == 0;
+            if (session->send(
+                    {{"type", "mirror_video"},
+                     {"v", kProtocolVersion},
+                     {"session_id", mirrorSessionId},
+                     {"pts_ms", pts},
+                     {"codec", "h264"},
+                     {"keyframe", keyframe}},
+                    QByteArray(20000, static_cast<char>(0x5a)))) {
+                mirrorNeedKeyframe = false;
+                mirrorLastVideo = pts;
+                ++mirrorFrames;
+            }
+        }
+        session->send({{"type", "mirror_audio"},
+                       {"v", kProtocolVersion},
+                       {"session_id", mirrorSessionId},
+                       {"pts_ms", pts},
+                       {"codec", "aac"},
+                       {"sample_rate", 48000},
+                       {"channels", 2}},
+                      QByteArray(640, static_cast<char>(0x33)));
+    });
+    QObject::connect(&engine, &Engine::mirrorControlReceived, [&](const QString &uuid,
+                                                                 const QString &type,
+                                                                 const QJsonObject &header,
+                                                                 const QByteArray &) {
+        if (uuid != mirrorPeer)
+            return;
+        if (type == QStringLiteral("mirror_accept") && mirrorOffered) {
+            if (header.value("session_id").toString() != mirrorSessionId)
+                return;
+            mirrorOffered = false;
+            mirrorActive = true;
+            mirrorNeedKeyframe = true;
+            mirrorFrames = 0;
+            mirrorLastVideo = -1;
+            mirrorClock.restart();
+            mirrorTimer.start();
+            printLine(QStringLiteral("[mirror] accepted"));
+        } else if (type == QStringLiteral("mirror_reject") && mirrorOffered) {
+            printLine(QStringLiteral("[mirror] rejected: ")
+                      + header.value("reason").toString());
+            resetMirror();
+        } else if (type == QStringLiteral("mirror_stop")
+                   && (mirrorActive || mirrorOffered)) {
+            printLine(QStringLiteral("[mirror] stopped: ")
+                      + header.value("reason").toString());
+            resetMirror();
+        } else if (type == QStringLiteral("mirror_keyframe") && mirrorActive) {
+            mirrorNeedKeyframe = true;
+        }
+    });
+
     QString error;
     if (!engine.start(&error)) {
         output() << "Cannot start: " << error << Qt::endl;
@@ -107,7 +196,8 @@ int main(int argc, char *argv[])
                              "notify <title> <text>, sms <sender> <text>, "
                              "file <uuid> <path>, reply <msg-id> <text>, "
                              "dismiss <msg-id>, messages, ring <uuid>, "
-                             "stop-ring <uuid>, lock <uuid>, quit"));
+                             "stop-ring <uuid>, lock <uuid>, mirror-start <uuid>, "
+                             "mirror-stop, quit"));
 
     QSocketNotifier notifier(STDIN_FILENO, QSocketNotifier::Read);
     QObject::connect(&notifier, &QSocketNotifier::activated, [&] {
@@ -131,7 +221,8 @@ int main(int argc, char *argv[])
                                      "notify <title> <text> | sms <sender> <text> | "
                                      "file <uuid> <path> | reply <msg-id> <text> | "
                                      "dismiss <msg-id> | messages | ring <uuid> | "
-                                     "stop-ring <uuid> | lock <uuid> | quit"));
+                                     "stop-ring <uuid> | lock <uuid> | "
+                                     "mirror-start <uuid> | mirror-stop | quit"));
         } else if (command == QStringLiteral("list")) {
             printJson(QStringLiteral("paired"), QJsonObject{{"peers", engine.peerStatus()}});
             printJson(QStringLiteral("nearby"),
@@ -208,6 +299,48 @@ int main(int argc, char *argv[])
             stream >> uuid;
             if (!engine.lockPhone(uuid))
                 printLine(QStringLiteral("lock failed"));
+        } else if (command == QStringLiteral("mirror-start")) {
+            QString uuid;
+            stream >> uuid;
+            PeerSession *session = engine.anySession(uuid);
+            if (!session || !session->trusted()) {
+                printLine(QStringLiteral("no trusted session: ") + uuid);
+            } else {
+                resetMirror();
+                mirrorPeer = uuid;
+                mirrorSessionId = QUuid::createUuid().toString(QUuid::WithoutBraces);
+                mirrorOffered = true;
+                if (!session->send(
+                        {{"type", "mirror_offer"},
+                         {"v", kProtocolVersion},
+                         {"session_id", mirrorSessionId},
+                         {"video", QJsonObject{{"codec", "h264"},
+                                               {"width", 1280},
+                                               {"height", 720},
+                                               {"fps", 30},
+                                               {"bitrate", 3500000}}},
+                         {"audio", QJsonObject{{"codec", "aac"},
+                                               {"sample_rate", 48000},
+                                               {"channels", 2}}}},
+                        {})) {
+                    resetMirror();
+                    printLine(QStringLiteral("mirror offer failed"));
+                } else {
+                    printLine(QStringLiteral("[mirror] offered session ")
+                              + mirrorSessionId);
+                }
+            }
+        } else if (command == QStringLiteral("mirror-stop")) {
+            if (!mirrorPeer.isEmpty()) {
+                if (PeerSession *session = engine.anySession(mirrorPeer))
+                    session->send({{"type", "mirror_stop"},
+                                   {"v", kProtocolVersion},
+                                   {"session_id", mirrorSessionId},
+                                   {"reason", "user_stop"}},
+                                  {});
+                printLine(QStringLiteral("[mirror] stopped locally"));
+                resetMirror();
+            }
         } else {
             printLine(QStringLiteral("unknown command: ") + command);
         }

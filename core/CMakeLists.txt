@@ -11,6 +11,7 @@ add_library(linkdrop-core STATIC
     src/avahi_discovery.cpp
     src/bluetooth.cpp
     src/file_transfer.cpp
+    src/mirror/mirror_receiver.cpp
     src/channel.cpp
     src/peer_session.cpp
     src/engine.cpp
@@ -23,6 +24,7 @@ add_library(linkdrop-core STATIC
     include/linkdrop/file_transfer.h
     include/linkdrop/framing.h
     include/linkdrop/identity.h
+    include/linkdrop/mirror/mirror_receiver.h
     include/linkdrop/netinfo.h
     include/linkdrop/peer_session.h
     include/linkdrop/peers.h

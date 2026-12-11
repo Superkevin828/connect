@@ -43,6 +43,12 @@ data class MessageItem(
     val peerUuid: String = "",
 )
 
+data class MirrorStatus(
+    val uuid: String,
+    val name: String,
+    val active: Boolean,
+)
+
 data class TransferItem(
     val id: String,
     val name: String,
@@ -80,6 +86,9 @@ object AppState {
 
     private val _transfers = MutableStateFlow<List<TransferItem>>(emptyList())
     val transfers = _transfers.asStateFlow()
+
+    private val _mirror = MutableStateFlow<MirrorStatus?>(null)
+    val mirror = _mirror.asStateFlow()
 
     private val _events = MutableSharedFlow<UiEvent>(extraBufferCapacity = 16)
     val events = _events.asSharedFlow()
@@ -119,6 +128,10 @@ object AppState {
         synchronized(lock) {
             _messages.value = _messages.value.filterNot { it.id == id }
         }
+    }
+
+    fun setMirror(value: MirrorStatus?) {
+        _mirror.value = value
     }
 
     fun clearMessages() {

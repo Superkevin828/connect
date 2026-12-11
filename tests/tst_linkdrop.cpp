@@ -3,8 +3,10 @@
 #include "linkdrop/engine.h"
 #include "linkdrop/framing.h"
 #include "linkdrop/identity.h"
+#include "linkdrop/mirror/mirror_receiver.h"
 #include "linkdrop/netinfo.h"
 #include "linkdrop/peers.h"
+#include "linkdrop/peer_session.h"
 #include "linkdrop/settings.h"
 
 #include <QCryptographicHash>
@@ -51,6 +53,53 @@ bool waitForEvent(const QSignalSpy &spy, const QString &name, int timeoutMs = 15
     return hasEvent(spy, name);
 }
 
+bool hasMirrorControl(const QSignalSpy &spy, const QString &type)
+{
+    for (int i = 0; i < spy.size(); ++i) {
+        if (spy.at(i).at(1).toString() == type)
+            return true;
+    }
+    return false;
+}
+
+bool waitForMirrorControl(const QSignalSpy &spy, const QString &type,
+                          int timeoutMs = 5000)
+{
+    QElapsedTimer timer;
+    timer.start();
+    while (timer.elapsed() < timeoutMs) {
+        if (hasMirrorControl(spy, type))
+            return true;
+        QTest::qWait(10);
+    }
+    return hasMirrorControl(spy, type);
+}
+
+bool waitForSpyCount(const QSignalSpy &spy, int count, int timeoutMs = 5000)
+{
+    QElapsedTimer timer;
+    timer.start();
+    while (timer.elapsed() < timeoutMs) {
+        if (spy.size() >= count)
+            return true;
+        QTest::qWait(10);
+    }
+    return spy.size() >= count;
+}
+
+QJsonObject mirrorOffer(const QString &sessionId)
+{
+    return {{"session_id", sessionId},
+            {"video", QJsonObject{{"codec", "h264"},
+                                  {"width", 1280},
+                                  {"height", 720},
+                                  {"fps", 30},
+                                  {"bitrate", 3500000}}},
+            {"audio", QJsonObject{{"codec", "aac"},
+                                  {"sample_rate", 48000},
+                                  {"channels", 2}}}};
+}
+
 QString hashFile(const QString &path)
 {
     QFile file(path);
@@ -73,6 +122,8 @@ private slots:
     void peerStoreRoundTrip();
     void settingsRoundTrip();
     void netInfoHelpers();
+    void mirrorReceiverValidation();
+    void mirrorReceiverQueues();
     void engineIntegration();
 };
 
@@ -198,6 +249,7 @@ void TestLinkDrop::peerStoreRoundTrip()
     QCOMPARE(reloaded->endpoints.first(), QStringLiteral("192.168.1.5:47391"));
     QVERIFY(reloaded->endpoints.contains(QStringLiteral("192.168.1.4:47391")));
     QVERIFY(!reloaded->allows(QStringLiteral("files")));
+    QVERIFY(!reloaded->allows(QStringLiteral("mirror")));
     QVERIFY(reloaded->allows(QStringLiteral("clipboard")));
 }
 
@@ -242,6 +294,107 @@ void TestLinkDrop::netInfoHelpers()
     QCOMPARE(formatEndpoint(QStringLiteral("fe80::1"), 47391),
              QStringLiteral("[fe80::1]:47391"));
     QVERIFY(!parseEndpoint(QStringLiteral("bad-endpoint")).has_value());
+}
+
+void TestLinkDrop::mirrorReceiverValidation()
+{
+    MirrorReceiver receiver;
+    QVector<QJsonObject> sent;
+    receiver.setSendCallback([&sent](const QString &, const QJsonObject &header,
+                                     const QByteArray &) {
+        sent.append(header);
+        return true;
+    });
+    QSignalSpy offers(&receiver, &MirrorReceiver::offerReceived);
+    QSignalSpy started(&receiver, &MirrorReceiver::started);
+    QSignalSpy stopped(&receiver, &MirrorReceiver::stopped);
+    QSignalSpy video(&receiver, &MirrorReceiver::videoFrame);
+    QSignalSpy audio(&receiver, &MirrorReceiver::audioFrame);
+
+    QJsonObject bad = mirrorOffer(QStringLiteral("bad-session"));
+    bad.insert("video", QJsonObject{{"codec", "vp9"},
+                                    {"width", 1280},
+                                    {"height", 720},
+                                    {"fps", 30},
+                                    {"bitrate", 3500000}});
+    receiver.handleMessage(QStringLiteral("peer"), QStringLiteral("Phone"),
+                           QStringLiteral("mirror_offer"), bad, {}, false);
+    QCOMPARE(offers.size(), 0);
+    QVERIFY(!sent.isEmpty());
+    QCOMPARE(sent.last().value("type").toString(), QStringLiteral("mirror_reject"));
+    QCOMPARE(sent.last().value("reason").toString(),
+             QStringLiteral("unsupported_video"));
+
+    const QJsonObject offer = mirrorOffer(QStringLiteral("mirror-test-session"));
+    receiver.handleMessage(QStringLiteral("peer"), QStringLiteral("Phone"),
+                           QStringLiteral("mirror_offer"), offer, {}, false);
+    QCOMPARE(offers.size(), 1);
+    QVERIFY(receiver.isOffering());
+    QVERIFY(receiver.accept(QStringLiteral("peer")));
+    QCOMPARE(started.size(), 1);
+    QVERIFY(receiver.isActive());
+
+    receiver.handleMessage(QStringLiteral("peer"), QStringLiteral("Phone"),
+                           QStringLiteral("mirror_video"),
+                           {{"session_id", "wrong-session"},
+                            {"pts_ms", 1},
+                            {"keyframe", true}},
+                           QByteArray("ignored"), false);
+    QTest::qWait(20);
+    QCOMPARE(video.size(), 0);
+
+    receiver.handleMessage(QStringLiteral("peer"), QStringLiteral("Phone"),
+                           QStringLiteral("mirror_video"),
+                           {{"session_id", "mirror-test-session"},
+                            {"pts_ms", 42},
+                            {"keyframe", true}},
+                           QByteArray("fake-h264"), false);
+    receiver.handleMessage(QStringLiteral("peer"), QStringLiteral("Phone"),
+                           QStringLiteral("mirror_audio"),
+                           {{"session_id", "mirror-test-session"},
+                            {"pts_ms", 42},
+                            {"codec", "aac"},
+                            {"sample_rate", 48000},
+                            {"channels", 2}},
+                           QByteArray("fake-aac"), false);
+    QVERIFY(waitForSpyCount(video, 1));
+    QVERIFY(waitForSpyCount(audio, 1));
+    QCOMPARE(video.first().at(2).toLongLong(), qint64(42));
+    QCOMPARE(audio.first().at(2).toLongLong(), qint64(42));
+
+    receiver.handleMessage(QStringLiteral("peer"), QStringLiteral("Phone"),
+                           QStringLiteral("mirror_stop"),
+                           {{"session_id", "mirror-test-session"},
+                            {"reason", "test_stop"}},
+                           {}, false);
+    QCOMPARE(stopped.size(), 1);
+    QCOMPARE(stopped.first().at(1).toString(), QStringLiteral("test_stop"));
+    QVERIFY(!receiver.isActive());
+}
+
+void TestLinkDrop::mirrorReceiverQueues()
+{
+    MirrorReceiver receiver;
+    receiver.setSendCallback([](const QString &, const QJsonObject &,
+                                const QByteArray &) { return true; });
+    QSignalSpy drops(&receiver, &MirrorReceiver::framesDropped);
+    QSignalSpy video(&receiver, &MirrorReceiver::videoFrame);
+    receiver.handleMessage(QStringLiteral("peer"), QStringLiteral("Phone"),
+                           QStringLiteral("mirror_offer"),
+                           mirrorOffer(QStringLiteral("queue-session")), {}, true);
+    QVERIFY(receiver.isActive());
+    for (int i = 0; i < 10; ++i) {
+        receiver.handleMessage(
+            QStringLiteral("peer"), QStringLiteral("Phone"),
+            QStringLiteral("mirror_video"),
+            {{"session_id", "queue-session"},
+             {"pts_ms", i * 33},
+             {"keyframe", i == 0}},
+            QByteArray("frame"), false);
+    }
+    QVERIFY(drops.size() > 0);
+    QVERIFY(waitForSpyCount(video, 6));
+    QCOMPARE(video.size(), 6);
 }
 
 void TestLinkDrop::engineIntegration()
@@ -306,6 +459,57 @@ void TestLinkDrop::engineIntegration()
     QVERIFY(waitForEvent(serverEvents, QStringLiteral("paired"), 15000));
     QVERIFY(client.peers().get(serverUuid));
     QVERIFY(server.peers().get(clientUuid));
+
+    QVERIFY(server.mirrorReceiver());
+    QVERIFY(client.mirrorReceiver());
+    QSignalSpy mirrorOffers(server.mirrorReceiver(), &MirrorReceiver::offerReceived);
+    QSignalSpy mirrorStarted(server.mirrorReceiver(), &MirrorReceiver::started);
+    QSignalSpy mirrorVideo(server.mirrorReceiver(), &MirrorReceiver::videoFrame);
+    QSignalSpy mirrorAudio(server.mirrorReceiver(), &MirrorReceiver::audioFrame);
+    QSignalSpy clientMirrorControl(&client, &Engine::mirrorControlReceived);
+    PeerSession *mirrorSession = client.anySession(serverUuid);
+    QVERIFY(mirrorSession);
+    const QString mirrorSessionId = QStringLiteral("integration-mirror");
+    QVERIFY(mirrorSession->send(
+        {{"type", "mirror_offer"},
+         {"v", kProtocolVersion},
+         {"session_id", mirrorSessionId},
+         {"video", QJsonObject{{"codec", "h264"},
+                               {"width", 1280},
+                               {"height", 720},
+                               {"fps", 30},
+                               {"bitrate", 3500000}}},
+         {"audio", QJsonObject{{"codec", "aac"},
+                               {"sample_rate", 48000},
+                               {"channels", 2}}}},
+        {}));
+    QVERIFY(waitForSpyCount(mirrorOffers, 1));
+    QCOMPARE(mirrorOffers.first().at(2).toJsonObject().value("session_id").toString(),
+             mirrorSessionId);
+    QVERIFY(server.acceptMirror(clientUuid));
+    QVERIFY(waitForSpyCount(mirrorStarted, 1));
+    QVERIFY(mirrorSession->send(
+        {{"type", "mirror_video"},
+         {"v", kProtocolVersion},
+         {"session_id", mirrorSessionId},
+         {"pts_ms", 33},
+         {"codec", "h264"},
+         {"keyframe", true}},
+        QByteArray("integration-h264")));
+    QVERIFY(mirrorSession->send(
+        {{"type", "mirror_audio"},
+         {"v", kProtocolVersion},
+         {"session_id", mirrorSessionId},
+         {"pts_ms", 33},
+         {"codec", "aac"},
+         {"sample_rate", 48000},
+         {"channels", 2}},
+        QByteArray("integration-aac")));
+    QVERIFY(waitForSpyCount(mirrorVideo, 1));
+    QVERIFY(waitForSpyCount(mirrorAudio, 1));
+    QVERIFY(server.stopMirror(clientUuid, QStringLiteral("integration_done")));
+    QVERIFY(waitForMirrorControl(clientMirrorControl, QStringLiteral("mirror_stop")));
+    QVERIFY(!server.mirrorReceiver()->isActive());
 
     serverEvents.clear();
     QVERIFY(client.sendClipboard(QStringLiteral("clipboard integration payload")));

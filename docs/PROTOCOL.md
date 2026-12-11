@@ -364,7 +364,8 @@ peer being online. Never auto-unpair on a key mismatch.
         "clipboard": true,
         "files": true,
         "ring": true,
-        "lock": true
+        "lock": true,
+        "mirror": false
       }
     }
   }
@@ -373,7 +374,9 @@ peer being online. Never auto-unpair on a key mismatch.
 
 Permissions are per peer and enforced on the **receiver** for every feature message. They
 can be toggled in PC settings and (Phase 2) phone settings. Defaults are all `true` for
-newly paired personal devices; users can disable any feature.
+newly paired personal devices except `mirror`. `mirror: false` means "ask on every
+offer"; the PC consent dialog also offers an always-allow checkbox that stores `true`.
+Users can disable any feature.
 
 ---
 
@@ -522,7 +525,46 @@ Rules:
 * Sender progress: bytes sent / total; receiver progress: bytes written / total.
 * Large files (>5 MiB) while only Bluetooth is available trigger the UI prompt (§10.3).
 
-### 9.6 Ping / keepalive
+### 9.6 Screen mirroring (phone → PC)
+
+Screen mirroring runs on the existing trusted session. It never opens a second
+connection, port, TLS handshake, or pairing flow.
+
+```json
+{"type":"mirror_offer","v":1,"session_id":"mirror-<random>","video":{"codec":"h264","width":1280,"height":720,"fps":30,"bitrate":3500000},"audio":{"codec":"aac","sample_rate":48000,"channels":2},"payload":0}
+{"type":"mirror_accept","v":1,"session_id":"mirror-<random>","request_keyframe":true,"payload":0}
+{"type":"mirror_reject","v":1,"session_id":"mirror-<random>","reason":"user_rejected","payload":0}
+{"type":"mirror_stop","v":1,"session_id":"mirror-<random>","reason":"user_stop","payload":0}
+{"type":"mirror_keyframe","v":1,"session_id":"mirror-<random>","payload":0}
+{"type":"mirror_video","v":1,"session_id":"mirror-<random>","pts_ms":1234,"codec":"h264","keyframe":true,"payload":20000}
+{"type":"mirror_audio","v":1,"session_id":"mirror-<random>","pts_ms":1234,"codec":"aac","sample_rate":48000,"channels":2,"payload":640}
+```
+
+Rules:
+
+* The PC validates `session_id` (1–64 chars), H.264 video dimensions/fps/bitrate, and
+  optional AAC parameters before accepting. Invalid offers receive `mirror_reject`.
+* If the peer's `mirror` permission is `true`, the PC accepts automatically. If `false`,
+  the PC prompts; `Always allow this phone` stores the permission as `true`.
+* Only one mirror session is active at a time. A second offer receives
+  `reason: "busy"`.
+* Video is H.264 Annex B without B-frames, normally 720p/30fps/3–4 Mbps, with a keyframe
+  every 1–2 s. Audio is AAC-LC in ADTS, normally 48 kHz stereo in ~20 ms chunks.
+* `pts_ms` is a monotonic sender timestamp in milliseconds. The PC uses it for A/V sync.
+* Either side may send `mirror_stop`; the PC must stop decoding/playback and the phone
+  must release its encoders, projection, audio capture, and foreground service.
+* `mirror_keyframe` asks the sender for a fresh IDR frame. The PC sends it after decoder
+  loss/queue drops, throttled to at most once every 500 ms. The sender should clear any
+  queued delta frames and emit a keyframe.
+* Keep at most one mirror frame in flight. Use bounded queues; drop oldest delta frames
+  under backpressure and request a keyframe after drops. Control messages must not queue
+  behind video.
+* `mirror_video`/`mirror_audio` payloads are limited to 4 MiB by the receiver. Keep
+  mirror media out of logs and disk; it exists only in memory.
+* A lost connection stops the session after at most ~10 s. `FLAG_SECURE` content renders
+  black and must not be bypassed.
+
+### 9.7 Ping / keepalive
 
 ```json
 {"type":"ping","v":1,"ts":1765400000000}
@@ -589,6 +631,8 @@ hotspot prefix (`192.168.43.*`, `192.168.137.*`, `10.42.*`, `172.20.10.*`), show
    folder.
 5. No accounts, no cloud, no analytics, no outbound traffic except discovery/connection
    to peers on the local network/Bluetooth.
+6. Screen-mirroring video/audio frames exist only in RAM for live playback. They are
+   never recorded, persisted, logged, or sent anywhere except the accepted peer session.
 
 ---
 
@@ -615,4 +659,6 @@ hotspot prefix (`192.168.43.*`, `192.168.137.*`, `10.42.*`, `172.20.10.*`), show
 * The Android app must implement: identity persistence, TLS+fingerprint pinning +
   Ed25519 transcript signatures, pairing, framing, UDP/mDNS/gateway/last-known
   discovery, TCP + RFCOMM links, notifications/SMS/reply, clipboard, files/resume,
-  ring/lock. It may omit optional PC-only features (`find` on PC).
+  ring/lock. Screen mirroring is optional; an implementation that omits it keeps the
+  `mirror` permission false and ignores mirror frames. It may omit other optional
+  PC-only features (`find` on PC).

@@ -1,7 +1,9 @@
 #include "mainwindow.h"
 
 #include "linkdrop/engine.h"
+#include "linkdrop/mirror/mirror_receiver.h"
 #include "linkdrop/settings.h"
+#include "mirror_viewer.h"
 
 #include <QApplication>
 #include <QCheckBox>
@@ -130,6 +132,62 @@ MainWindow::MainWindow(QWidget *parent)
     refreshTimer_->start(2000);
     refreshDevices();
     refreshMessages();
+
+    mirrorViewer_ = new MirrorViewer(this);
+    connect(mirrorViewer_, &MirrorViewer::stopRequested, this,
+            [this](const QString &uuid) { engine_->stopMirror(uuid); });
+    if (MirrorReceiver *mirror = engine_->mirrorReceiver()) {
+        connect(mirror, &MirrorReceiver::offerReceived, this,
+                [this](const QString &uuid, const QString &name,
+                       const QJsonObject &) {
+                    if (mirrorViewer_->isStreaming()) {
+                        engine_->rejectMirror(uuid, QStringLiteral("busy"));
+                        return;
+                    }
+                    QMessageBox prompt(
+                        QMessageBox::Question, QStringLiteral("Screen mirroring"),
+                        QStringLiteral("%1 wants to show you its screen. Accept?")
+                            .arg(name.isEmpty() ? QStringLiteral("This phone") : name),
+                        QMessageBox::NoButton, this);
+                    QPushButton *accept = prompt.addButton(
+                        QStringLiteral("Accept"), QMessageBox::AcceptRole);
+                    prompt.addButton(QStringLiteral("Reject"), QMessageBox::RejectRole);
+                    auto *always = new QCheckBox(
+                        QStringLiteral("Always allow this phone"), &prompt);
+                    prompt.setCheckBox(always);
+                    prompt.exec();
+                    if (prompt.clickedButton() == accept)
+                        engine_->acceptMirror(uuid, always->isChecked());
+                    else
+                        engine_->rejectMirror(uuid, QStringLiteral("user_rejected"));
+                });
+        connect(mirror, &MirrorReceiver::started, this,
+                [this](const QString &uuid, const QString &name,
+                       const QJsonObject &offer) {
+                    mirrorViewer_->startSession(uuid, name, offer);
+                    statusLabel_->setText(QStringLiteral("Mirroring ") + name);
+                    updateCurrentDeviceUi();
+                });
+        connect(mirror, &MirrorReceiver::stopped, this,
+                [this](const QString &uuid, const QString &reason) {
+                    if (mirrorViewer_->isStreaming()
+                        && mirrorViewer_->peerUuid() == uuid) {
+                        mirrorViewer_->stopSession(reason);
+                    }
+                    statusLabel_->setText(QStringLiteral("Mirror stopped: ") + reason);
+                    updateCurrentDeviceUi();
+                });
+        connect(mirror, &MirrorReceiver::errorOccurred, this,
+                [this](const QString &, const QString &message) {
+                    statusLabel_->setText(QStringLiteral("Mirror error: ") + message);
+                });
+        connect(mirror, &MirrorReceiver::videoFrame, mirrorViewer_,
+                &MirrorViewer::enqueueVideo);
+        connect(mirror, &MirrorReceiver::audioFrame, mirrorViewer_,
+                &MirrorViewer::enqueueAudio);
+        connect(mirror, &MirrorReceiver::framesDropped, mirrorViewer_,
+                &MirrorViewer::notifyFramesDropped);
+    }
 }
 
 MainWindow::~MainWindow()
@@ -330,6 +388,10 @@ void MainWindow::buildUi()
         QStringLiteral("stopRingingButton"), QStringLiteral("Stop ringing"),
         actionIcon(QStringLiteral("media-playback-stop"), QStyle::SP_MediaStop),
         &MainWindow::stopRingingCurrent);
+    stopMirrorActionButton_ = addAction(
+        QStringLiteral("stopMirrorButton"), QStringLiteral("STOP MIRROR"),
+        actionIcon(QStringLiteral("media-playback-stop"), QStyle::SP_MediaStop),
+        &MainWindow::stopMirrorCurrent, true);
     lockActionButton_ = addAction(
         QStringLiteral("lockPhoneButton"), QStringLiteral("Lock phone"),
         actionIcon(QStringLiteral("system-lock-screen"), QStyle::SP_DialogApplyButton),
@@ -345,7 +407,8 @@ void MainWindow::buildUi()
 
     QList<QToolButton *> actionButtons{
         connectActionButton_, fileActionButton_, clipboardActionButton_,
-        ringActionButton_,    stopRingActionButton_, lockActionButton_,
+        ringActionButton_,    stopRingActionButton_, stopMirrorActionButton_,
+        lockActionButton_,
         pairActionButton_,    forgetActionButton_,
     };
     for (int index = 0; index < actionButtons.size(); ++index)
@@ -527,6 +590,12 @@ void MainWindow::updateCurrentDeviceUi()
               connected ? QStringLiteral("Make this phone ring") : needsConnection);
     setAction(stopRingActionButton_, connected,
               connected ? QStringLiteral("Stop the phone ringing") : needsConnection);
+    const bool mirrorActive = engine_ && engine_->mirrorReceiver()
+        && engine_->mirrorReceiver()->isActive()
+        && engine_->mirrorReceiver()->activePeer() == currentDeviceUuid_;
+    stopMirrorActionButton_->setVisible(mirrorActive);
+    setAction(stopMirrorActionButton_, mirrorActive,
+              QStringLiteral("Stop screen mirroring on this phone"));
     setAction(lockActionButton_, connected,
               connected ? QStringLiteral("Lock this phone") : needsConnection);
     setAction(pairActionButton_, connected,
@@ -802,6 +871,14 @@ void MainWindow::stopRingingCurrent()
     else
         setDeviceResult(QStringLiteral(
             "Cannot stop ringing: phone offline or ring permission disabled."));
+}
+
+void MainWindow::stopMirrorCurrent()
+{
+    if (!engine_ || currentDeviceUuid_.isEmpty())
+        return;
+    if (engine_->stopMirror(currentDeviceUuid_))
+        setDeviceResult(QStringLiteral("Screen mirroring stopped."));
 }
 
 void MainWindow::lockCurrentDevice()

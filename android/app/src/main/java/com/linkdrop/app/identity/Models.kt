@@ -11,6 +11,7 @@ data class PeerPermissions(
     val files: Boolean = true,
     val ring: Boolean = true,
     val lock: Boolean = true,
+    val mirror: Boolean = false,
 )
 
 @Serializable
